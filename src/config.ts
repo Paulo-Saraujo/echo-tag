@@ -1,0 +1,25 @@
+// Todos os números de balanceamento. Distâncias em blocos, tempos em segundos.
+export const CONFIG = {
+  tile: 32,
+  telaLargura: 640,
+  telaAltura: 360,
+
+  raioJogador: 0.35,
+  velCorrida: 4,
+  velDevagar: 2, // 50% da corrida
+  velPegador: 4.2, // 105% da corrida
+
+  // distancia = quanto andar entre um passo e outro; alcance e raios = tamanho da onda
+  passoCorrida: { distancia: 1.1, alcance: 7, raios: 48 },
+  passoDevagar: { distancia: 2.2, alcance: 2.5, raios: 24 },
+  palma: { recarga: 8, alcance: 4, raios: 72 },
+  ricochetes: 2,
+
+  velSom: 18, // velocidade visual da frente da onda
+  brilhoDuracao: 1.5, // quanto tempo um ponto aceso leva para sumir
+  trechoParede: 0.35, // metade do comprimento do trecho de parede que acende
+  batidaIntervalo: 0.3, // intervalo mínimo entre brilhos de batida na parede
+
+  // Paleta fixa dos 10 jogadores: distintas entre si e do branco do cenário.
+  cores: [0xff4d4d, 0x4d7dff, 0xffe14d, 0x3dff8b, 0xff9a3d, 0xa06dff, 0x3de8ff, 0xff5ce1, 0xa8ff3d, 0xff8fb1],
+};

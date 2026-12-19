@@ -1,0 +1,64 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { criarMapa, moverComColisao } from './mapa.ts';
+import { lancarEco, jogadoresTocados } from './eco.ts';
+import { PLANTA } from './planta.ts';
+
+const sala = criarMapa(['#####', '#...#', '#...#', '#...#', '#####']); // piso de 1 a 4 nos dois eixos
+const perto = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-4, `${a} != ${b}`);
+
+test('raio bate na parede mais próxima nas 4 direções', () => {
+  const { toques } = lancarEco(sala, 2.5, 2.5, 10, 4, 0);
+  assert.equal(toques.length, 4);
+  perto(toques[0].x, 4); perto(toques[0].dist, 1.5); assert.equal(toques[0].vertical, true);
+  perto(toques[1].y, 4); assert.equal(toques[1].vertical, false);
+  perto(toques[2].x, 1);
+  perto(toques[3].y, 1);
+});
+
+test('raio ricocheteia e respeita o alcance', () => {
+  const { toques, segmentos } = lancarEco(sala, 2.5, 2.5, 10, 1, 1);
+  assert.equal(toques.length, 2);
+  perto(toques[1].x, 1); perto(toques[1].dist, 4.5);
+  const curto = lancarEco(sala, 2.5, 2.5, 1, 1, 2);
+  assert.equal(curto.toques.length, 0);
+  perto(curto.segmentos[0].x2, 3.5);
+  assert.equal(segmentos.length, 2);
+});
+
+test('jogador no caminho do raio é tocado; atrás da parede, não', () => {
+  const eco = lancarEco(sala, 1.5, 2.5, 10, 64, 0);
+  const toques = jogadoresTocados(eco, [{ id: 'a', x: 3.5, y: 2.5 }, { id: 'b', x: 6, y: 2.5 }], 0.35);
+  assert.deepEqual(toques.map((t) => t.id), ['a']);
+  assert.ok(toques[0].dist < 2.1);
+});
+
+test('colisão encosta na parede sem atravessar', () => {
+  const m = moverComColisao(sala, 3.5, 2.5, 0.5, 0, 0.35);
+  assert.equal(m.bateuX, true);
+  assert.ok(m.x < 4 - 0.35 && m.x > 3.6);
+  const livre = moverComColisao(sala, 2.5, 2.5, 0.2, 0.2, 0.35);
+  assert.equal(livre.bateuX || livre.bateuY, false);
+});
+
+test('planta: 60x40, fechada, com nascimentos e todos os cômodos alcançáveis', () => {
+  const mapa = criarMapa(PLANTA);
+  assert.ok(PLANTA.every((l) => l.length === 60));
+  assert.equal(PLANTA.length, 40);
+  for (let x = 0; x < 60; x++) assert.ok(mapa.solido(x, 0) && mapa.solido(x, 39));
+  assert.equal(mapa.pontos('P').length, 2);
+  assert.equal(mapa.pontos('f').length, 10);
+  // Todo piso precisa ser alcançável a partir do nascimento do pegador.
+  const inicio = mapa.pontos('P')[0];
+  const visto = new Set<string>();
+  const fila = [[Math.floor(inicio.x), Math.floor(inicio.y)]];
+  while (fila.length) {
+    const [x, y] = fila.pop()!;
+    const k = `${x},${y}`;
+    if (visto.has(k) || mapa.solido(x, y)) continue;
+    visto.add(k);
+    fila.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+  }
+  const pisos = PLANTA.join('').replace(/[#m]/g, '').length;
+  assert.equal(visto.size, pisos);
+});
