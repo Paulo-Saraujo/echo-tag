@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Partida, type Evento } from './partida.ts';
+import { criarMapa } from './mapa.ts';
+import { PLANTA } from './planta.ts';
+import { CONFIG } from '../config.ts';
+
+const mapa = criarMapa(PLANTA);
+
+function partidaCom3() {
+  const p = new Partida(mapa, false, () => 0.5);
+  p.entrar('a', 'Ana');
+  p.entrar('b', 'Bia');
+  p.entrar('c', 'Caio');
+  assert.equal(p.iniciar(), true);
+  const todos = [...p.jogadores.values()];
+  return { p, peg: todos.find((j) => j.papel === 'pegador')!, fugs: todos.filter((j) => j.papel === 'fugitivo') };
+}
+
+// Simula o cliente mandando a posição a cada tick de rede.
+function andar(p: Partida, id: string, dx: number, dy: number, vel: number, segundos: number, devagar = false) {
+  const eventos: Evento[] = [];
+  for (let t = 0; t < segundos; t += CONFIG.tickRede) {
+    p.atualizar(CONFIG.tickRede);
+    const j = p.jogadores.get(id)!;
+    p.mover(id, j.x + dx * vel * CONFIG.tickRede, j.y + dy * vel * CONFIG.tickRede, devagar, j.teleporte);
+    eventos.push(...p.tirarEventos());
+  }
+  return eventos;
+}
+
+test('precisa de 3 jogadores; começa com 1 pegador congelado no nascimento de pegador', () => {
+  const p = new Partida(mapa);
+  p.entrar('a', 'Ana');
+  p.entrar('b', 'Bia');
+  assert.equal(p.iniciar(), false);
+  const { peg, fugs } = partidaCom3();
+  assert.equal(fugs.length, 2);
+  assert.ok(mapa.pontos('P').some((q) => q.x === peg.x && q.y === peg.y));
+  assert.ok(peg.congeladoAte >= CONFIG.congelamentoInicial);
+});
+
+test('anti-trapaça: o pegador não recebe a posição dos fugitivos', () => {
+  const { p, peg, fugs } = partidaCom3();
+  assert.deepEqual(p.visaoDe(peg.id)!.outros, []);
+  assert.equal(p.visaoDe(fugs[0].id)!.outros.length, 2);
+});
+
+test('velocidade é limitada e paredes não são atravessadas', () => {
+  const { p, fugs } = partidaCom3();
+  const f = fugs[0];
+  f.x = 25.5; f.y = 34.5;
+  p.atualizar(0.05);
+  p.mover(f.id, f.x + 3, f.y, false, f.teleporte);
+  assert.ok(f.x - 25.5 <= CONFIG.velCorrida * CONFIG.folgaVelocidade * 0.05 + 1e-9);
+  assert.equal(p.visaoDe(f.id)!.eu.corrigir, true);
+
+  f.x = 1.5; f.y = 15.5;
+  p.atualizar(1);
+  p.mover(f.id, -1, 15.5, false, f.teleporte);
+  assert.ok(f.x >= 1 + CONFIG.raioJogador);
+});
+
+test('posição de antes de um teleporte é ignorada', () => {
+  const { p, fugs } = partidaCom3();
+  const f = fugs[0];
+  const antes = { x: f.x, y: f.y };
+  p.atualizar(0.5);
+  p.mover(f.id, f.x + 0.5, f.y, false, f.teleporte - 1);
+  assert.deepEqual({ x: f.x, y: f.y }, antes);
+});
+
+test('passos: correr faz onda grande, andar devagar faz pequena, fingir devagar não engana', () => {
+  const { p, fugs } = partidaCom3();
+  const f = fugs[0];
+  const ecosDe = (ev: Evento[]) => ev.filter((e) => e.t === 'eco' && e.origem === f.id).map((e) => (e as { alcance: number }).alcance);
+
+  f.x = 2.5; f.y = 15.5; // corredor comprido
+  assert.ok(ecosDe(andar(p, f.id, 1, 0, CONFIG.velCorrida, 0.6)).includes(CONFIG.passoCorrida.alcance));
+  assert.deepEqual([...new Set(ecosDe(andar(p, f.id, 1, 0, CONFIG.velDevagar, 1.6, true)))], [CONFIG.passoDevagar.alcance]);
+  assert.ok(ecosDe(andar(p, f.id, 1, 0, CONFIG.velCorrida, 0.6, true)).includes(CONFIG.passoCorrida.alcance));
+});
+
+test('infecção: pego vira pegador; sem fugitivos os pegadores vencem e todos voltam ao lobby', () => {
+  const { p, peg, fugs } = partidaCom3();
+  p.atualizar(CONFIG.congelamentoInicial + 0.1);
+  fugs[0].x = peg.x + 0.4; fugs[0].y = peg.y;
+  p.atualizar(0.05);
+  assert.equal(fugs[0].papel, 'pegador');
+  assert.ok(p.tirarEventos().some((e) => e.t === 'pego' && e.id === fugs[0].id));
+  fugs[1].x = peg.x - 0.4; fugs[1].y = peg.y;
+  p.atualizar(0.05);
+  assert.equal(p.fase, 'fim');
+  assert.ok(p.tirarEventos().some((e) => e.t === 'fim' && e.vencedor === 'pegadores'));
+  p.atualizar(CONFIG.telaFim);
+  assert.equal(p.fase, 'lobby');
+});
+
+test('tempo esgotado: fugitivos vencem', () => {
+  const { p } = partidaCom3();
+  p.atualizar(CONFIG.duracaoRodada + 1);
+  assert.ok(p.tirarEventos().some((e) => e.t === 'fim' && e.vencedor === 'fugitivos'));
+});
+
+test('se o pegador sair, um fugitivo vira pegador', () => {
+  const { p, peg } = partidaCom3();
+  p.sair(peg.id);
+  assert.equal([...p.jogadores.values()].filter((j) => j.papel === 'pegador').length, 1);
+});

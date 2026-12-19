@@ -1,0 +1,298 @@
+// A partida, do jeito que o dono da sala a enxerga: estado completo, regras e anti-trapaça.
+// Sem Phaser e sem rede. Quem chama entrega as mensagens dos jogadores e distribui visaoDe() e os eventos.
+import { CONFIG } from '../config.ts';
+import { moverComColisao, type Mapa } from './mapa.ts';
+import { lancarEco, jogadoresTocados, type ToqueJogador } from './eco.ts';
+
+export type Papel = 'fugitivo' | 'pegador' | 'espectador';
+export type Fase = 'lobby' | 'jogando' | 'fim';
+
+export interface Jogador {
+  id: string; nome: string; cor: number; bot: boolean;
+  papel: Papel; x: number; y: number;
+  congeladoAte: number; proximaPalma: number;
+  andado: number; inicioPasso: number; credito: number; ultimoMov: number;
+  teleporte: number; corrigir: boolean; // corrigir = o cliente precisa pular para a posição do dono da sala
+  botDir: { x: number; y: number; devagar: boolean; troca: number };
+}
+
+export type Evento =
+  | { t: 'eco'; origem: string; ox: number; oy: number; cor: number; alcance: number; raios: number; palma: boolean; tocados: (ToqueJogador & { cor: number })[] }
+  | { t: 'pego'; id: string; por: string }
+  | { t: 'fim'; vencedor: 'pegadores' | 'fugitivos' };
+
+export interface Visao {
+  t: 'estado';
+  fase: Fase;
+  restante: number | null; // segundos de rodada; null no treino
+  fugitivos: number;
+  eu: { papel: Papel; x: number; y: number; congelado: number; palma: number; corrigir: boolean; teleporte: number };
+  outros: { id: string; nome: string; cor: number; papel: Papel; x: number; y: number }[];
+}
+
+export class Partida {
+  fase: Fase = 'lobby';
+  tempo = 0;
+  fimRodada = 0;
+  fimTela = 0;
+  jogadores = new Map<string, Jogador>();
+  eventos: Evento[] = [];
+  private jaComecouPegando = new Set<string>();
+  private mapa: Mapa;
+  treino: boolean;
+  private aleatorio: () => number;
+
+  constructor(mapa: Mapa, treino = false, aleatorio = Math.random) {
+    this.mapa = mapa;
+    this.treino = treino;
+    this.aleatorio = aleatorio;
+  }
+
+  entrar(id: string, nome: string, bot = false): Jogador | null {
+    if (this.jogadores.size >= CONFIG.maxJogadores) return null;
+    const usadas = new Set([...this.jogadores.values()].map((j) => j.cor));
+    const p = this.mapa.pontos('f')[this.jogadores.size % 10];
+    const j: Jogador = {
+      id, nome, bot, cor: CONFIG.cores.find((c) => !usadas.has(c))!,
+      papel: this.fase === 'lobby' ? 'fugitivo' : 'espectador', x: p.x, y: p.y,
+      congeladoAte: 0, proximaPalma: 0, andado: 0, inicioPasso: this.tempo, credito: 0, ultimoMov: this.tempo,
+      teleporte: 0, corrigir: true, botDir: { x: 0, y: 0, devagar: false, troca: 0 },
+    };
+    this.jogadores.set(id, j);
+    return j;
+  }
+
+  sair(id: string) {
+    this.jogadores.delete(id);
+    this.jaComecouPegando.delete(id);
+    if (this.fase === 'jogando') this.garantirPegador();
+  }
+
+  iniciar(): boolean {
+    if (this.fase === 'jogando' || (!this.treino && this.jogadores.size < CONFIG.minJogadores)) return false;
+    const todos = this.embaralhar([...this.jogadores.values()]);
+    const nPegadores = this.treino ? 0 : todos.length >= CONFIG.segundoPegadorCom ? 2 : 1;
+    // Pegador inicial sorteado sem repetir, até todo mundo ter começado pegando uma vez.
+    let candidatos = todos.filter((j) => !j.bot && !this.jaComecouPegando.has(j.id));
+    if (candidatos.length < nPegadores) {
+      this.jaComecouPegando.clear();
+      candidatos = todos.filter((j) => !j.bot);
+    }
+    const pegadores = new Set(candidatos.slice(0, nPegadores).map((j) => j.id));
+    const nascP = this.mapa.pontos('P');
+    const nascF = this.embaralhar(this.mapa.pontos('f'));
+    let iP = 0;
+    let iF = 0;
+    for (const j of todos) {
+      const pegador = pegadores.has(j.id);
+      if (pegador) this.jaComecouPegando.add(j.id);
+      j.papel = pegador ? 'pegador' : 'fugitivo';
+      j.congeladoAte = pegador ? this.tempo + CONFIG.congelamentoInicial : 0;
+      j.proximaPalma = 0;
+      this.teleportar(j, pegador ? nascP[iP++ % nascP.length] : nascF[iF++ % nascF.length]);
+    }
+    this.fase = 'jogando';
+    this.fimRodada = this.treino ? Infinity : this.tempo + CONFIG.duracaoRodada;
+    return true;
+  }
+
+  // Posição informada pelo cliente. O dono da sala só aceita o que dá para andar no tempo que passou, sem atravessar paredes.
+  mover(id: string, x: number, y: number, devagar: boolean, teleporte: number) {
+    const j = this.jogadores.get(id);
+    if (!j || j.bot || teleporte !== j.teleporte) return; // posição antiga, de antes de um teleporte
+    if (this.fase !== 'jogando' || j.papel === 'espectador' || j.congeladoAte > this.tempo) {
+      if (Math.hypot(x - j.x, y - j.y) > 0.05) j.corrigir = true;
+      return;
+    }
+    const velMax = (j.papel === 'pegador' ? CONFIG.velPegador : CONFIG.velCorrida) * CONFIG.folgaVelocidade;
+    j.credito = Math.min(velMax * 0.5, j.credito + (this.tempo - j.ultimoMov) * velMax);
+    j.ultimoMov = this.tempo;
+    let dx = x - j.x;
+    let dy = y - j.y;
+    const pedido = Math.hypot(dx, dy);
+    if (pedido > j.credito) {
+      dx *= j.credito / pedido;
+      dy *= j.credito / pedido;
+    }
+    const antes = { x: j.x, y: j.y };
+    this.andar(j, dx, dy);
+    const andou = Math.hypot(j.x - antes.x, j.y - antes.y);
+    j.credito -= andou;
+    if (Math.hypot(x - j.x, y - j.y) > 0.05) j.corrigir = true;
+    this.passo(j, andou, devagar);
+  }
+
+  palma(id: string) {
+    const j = this.jogadores.get(id);
+    if (!j || this.fase !== 'jogando' || j.papel !== 'pegador' || j.congeladoAte > this.tempo || j.proximaPalma > this.tempo) return;
+    j.proximaPalma = this.tempo + CONFIG.palma.recarga;
+    this.emitirEco(j, CONFIG.palma.alcance, CONFIG.palma.raios, true);
+  }
+
+  // Só no treino: troca o próprio papel para testar as duas visões.
+  trocarPapel(id: string) {
+    const j = this.jogadores.get(id);
+    if (!this.treino || !j) return;
+    j.papel = j.papel === 'pegador' ? 'fugitivo' : 'pegador';
+  }
+
+  atualizar(dt: number) {
+    this.tempo += dt;
+    if (this.fase === 'fim' && this.tempo >= this.fimTela) this.voltarAoLobby();
+    if (this.fase !== 'jogando') return;
+    for (const j of this.jogadores.values()) if (j.bot) this.moverBot(j, dt);
+    this.checarCapturas();
+    const fugitivos = this.contar('fugitivo');
+    if (!this.treino && fugitivos === 0) this.terminar('pegadores');
+    else if (this.tempo >= this.fimRodada) this.terminar('fugitivos');
+  }
+
+  visaoDe(id: string): Visao | null {
+    const eu = this.jogadores.get(id);
+    if (!eu) return null;
+    // Anti-trapaça: o pegador recebe só os outros pegadores. Fugitivos ele só "vê" pelos eventos de eco.
+    const outros = [...this.jogadores.values()]
+      .filter((o) => o.id !== id && (eu.papel !== 'pegador' || o.papel === 'pegador'))
+      .map(({ id, nome, cor, papel, x, y }) => ({ id, nome, cor, papel, x, y }));
+    const visao: Visao = {
+      t: 'estado',
+      fase: this.fase,
+      restante: this.fimRodada === Infinity ? null : Math.max(0, this.fimRodada - this.tempo),
+      fugitivos: this.contar('fugitivo'),
+      eu: {
+        papel: eu.papel, x: eu.x, y: eu.y,
+        congelado: Math.max(0, eu.congeladoAte - this.tempo),
+        palma: Math.max(0, eu.proximaPalma - this.tempo),
+        corrigir: eu.corrigir, teleporte: eu.teleporte,
+      },
+      outros,
+    };
+    eu.corrigir = false;
+    return visao;
+  }
+
+  tirarEventos(): Evento[] {
+    const e = this.eventos;
+    this.eventos = [];
+    return e;
+  }
+
+  private teleportar(j: Jogador, p: { x: number; y: number }) {
+    j.x = p.x;
+    j.y = p.y;
+    j.andado = 0;
+    j.inicioPasso = this.tempo;
+    j.credito = 0;
+    j.ultimoMov = this.tempo;
+    j.teleporte++;
+    j.corrigir = true;
+  }
+
+  // moverComColisao exige passos menores que 1 bloco; divide pedidos maiores.
+  private andar(j: Jogador, dx: number, dy: number) {
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.4));
+    for (let i = 0; i < n; i++) {
+      const m = moverComColisao(this.mapa, j.x, j.y, dx / n, dy / n, CONFIG.raioJogador);
+      j.x = m.x;
+      j.y = m.y;
+    }
+  }
+
+  private passo(j: Jogador, andou: number, devagarPedido: boolean) {
+    j.andado += andou;
+    // "Devagar" só vale se a velocidade média desde o último passo bater com isso (a média absorve o atraso da rede).
+    const duracao = this.tempo - j.inicioPasso;
+    const rapido = duracao > 0.3 && j.andado / duracao > CONFIG.velDevagar * CONFIG.folgaVelocidade;
+    const p = devagarPedido && !rapido ? CONFIG.passoDevagar : CONFIG.passoCorrida;
+    if (j.andado < p.distancia) return;
+    j.andado = 0;
+    j.inicioPasso = this.tempo;
+    if (j.papel === 'fugitivo') this.emitirEco(j, p.alcance, p.raios, false);
+  }
+
+  private emitirEco(origem: Jogador, alcance: number, raios: number, palma: boolean) {
+    const eco = lancarEco(this.mapa, origem.x, origem.y, alcance, raios, CONFIG.ricochetes);
+    const alvos = [...this.jogadores.values()].filter((j) => j !== origem && j.papel !== 'espectador');
+    const tocados = jogadoresTocados(eco, alvos, CONFIG.raioJogador)
+      .map((t) => ({ ...t, cor: this.jogadores.get(t.id)!.cor }));
+    this.eventos.push({ t: 'eco', origem: origem.id, ox: origem.x, oy: origem.y, cor: origem.cor, alcance, raios, palma, tocados });
+  }
+
+  private moverBot(b: Jogador, dt: number) {
+    if (b.congeladoAte > this.tempo) return;
+    const d = b.botDir;
+    d.troca -= dt;
+    if (d.troca <= 0) {
+      const parado = this.aleatorio() < 0.2;
+      const a = this.aleatorio() * Math.PI * 2;
+      d.x = parado ? 0 : Math.cos(a);
+      d.y = parado ? 0 : Math.sin(a);
+      d.devagar = this.aleatorio() < 0.3;
+      d.troca = 1 + this.aleatorio() * 2;
+    }
+    if (d.x === 0 && d.y === 0) return;
+    const vel = b.papel === 'pegador' ? CONFIG.velPegador : d.devagar ? CONFIG.velDevagar : CONFIG.velCorrida;
+    const m = moverComColisao(this.mapa, b.x, b.y, d.x * vel * dt, d.y * vel * dt, CONFIG.raioJogador);
+    const andou = Math.hypot(m.x - b.x, m.y - b.y);
+    b.x = m.x;
+    b.y = m.y;
+    if (m.bateuX || m.bateuY) d.troca = 0;
+    this.passo(b, andou, d.devagar);
+  }
+
+  private checarCapturas() {
+    const todos = [...this.jogadores.values()];
+    for (const p of todos) {
+      if (p.papel !== 'pegador' || p.congeladoAte > this.tempo) continue;
+      for (const f of todos) {
+        if (f.papel !== 'fugitivo' || Math.hypot(f.x - p.x, f.y - p.y) > CONFIG.raioJogador * 2) continue;
+        this.eventos.push({ t: 'pego', id: f.id, por: p.id });
+        if (this.treino) {
+          this.teleportar(f, this.embaralhar(this.mapa.pontos('f'))[0]); // no treino, o pego só renasce
+        } else {
+          f.papel = 'pegador';
+          f.congeladoAte = this.tempo + CONFIG.congelamentoInfectado;
+        }
+      }
+    }
+  }
+
+  // Se todos os pegadores saírem no meio da rodada, sorteia um novo entre os fugitivos.
+  private garantirPegador() {
+    if (this.treino || this.contar('pegador') > 0) return;
+    const fugitivos = [...this.jogadores.values()].filter((j) => j.papel === 'fugitivo');
+    if (fugitivos.length === 0) return;
+    const novo = fugitivos[Math.floor(this.aleatorio() * fugitivos.length)];
+    novo.papel = 'pegador';
+    novo.congeladoAte = this.tempo + CONFIG.congelamentoInfectado;
+  }
+
+  private terminar(vencedor: 'pegadores' | 'fugitivos') {
+    this.fase = 'fim';
+    this.fimTela = this.tempo + CONFIG.telaFim;
+    this.eventos.push({ t: 'fim', vencedor });
+  }
+
+  private voltarAoLobby() {
+    this.fase = 'lobby';
+    for (const j of this.jogadores.values()) {
+      j.papel = 'fugitivo';
+      j.congeladoAte = 0;
+    }
+  }
+
+  private contar(papel: Papel) {
+    let n = 0;
+    for (const j of this.jogadores.values()) if (j.papel === papel) n++;
+    return n;
+  }
+
+  private embaralhar<T>(lista: T[]): T[] {
+    const l = [...lista];
+    for (let i = l.length - 1; i > 0; i--) {
+      const k = Math.floor(this.aleatorio() * (i + 1));
+      [l[i], l[k]] = [l[k], l[i]];
+    }
+    return l;
+  }
+}

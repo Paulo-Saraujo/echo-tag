@@ -5,10 +5,30 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Echo Tag</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, sans-serif; color: #fff; }
+    #ui { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); z-index: 10; }
+    #ui[hidden] { display: none; }
+    .painel { background: #15161f; border: 1px solid #3a3d52; border-radius: 10px; padding: 24px 28px; width: min(340px, 90vw); display: flex; flex-direction: column; gap: 10px; }
+    .painel h1 { margin: 0; letter-spacing: 4px; text-align: center; }
+    .painel h2, .painel h3 { margin: 4px 0 0; }
+    .painel .sub { margin: 0 0 8px; text-align: center; color: #9aa0b4; }
+    .painel input { padding: 9px 10px; border-radius: 6px; border: 1px solid #3a3d52; background: #0d0e14; color: #fff; font-size: 15px; min-width: 0; }
+    .painel input.codigo { text-transform: uppercase; letter-spacing: 3px; flex: 1; }
+    .painel button { padding: 9px 12px; border-radius: 6px; border: 0; background: #4d7dff; color: #fff; font-size: 15px; cursor: pointer; }
+    .painel button.secundario { background: #2a2d3a; }
+    .painel button:disabled { opacity: 0.45; cursor: default; }
+    .painel button:focus-visible, .painel input:focus-visible { outline: 2px solid #ffe14d; outline-offset: 2px; }
+    .linha { display: flex; gap: 8px; }
+    .status { margin: 0; min-height: 1.2em; color: #ffb3b3; font-size: 14px; }
+    .codigo-grande { margin: 0; font-size: 34px; letter-spacing: 8px; text-align: center; font-weight: bold; }
+    .painel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+    .painel li { display: flex; align-items: center; gap: 8px; }
+    .painel li small { color: #9aa0b4; }
+    .cor { width: 12px; height: 12px; border-radius: 50%; flex: none; }
   </style>
 </head>
 <body>
+  <div id="ui" hidden></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

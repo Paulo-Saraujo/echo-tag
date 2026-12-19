@@ -20,6 +20,19 @@ export const CONFIG = {
   trechoParede: 0.35, // metade do comprimento do trecho de parede que acende
   batidaIntervalo: 0.3, // intervalo mínimo entre brilhos de batida na parede
 
+  // Partida
+  maxJogadores: 10,
+  minJogadores: 3,
+  segundoPegadorCom: 7, // a partir de quantos jogadores começam 2 pegadores
+  duracaoRodada: 240,
+  congelamentoInicial: 10,
+  congelamentoInfectado: 2,
+  telaFim: 6, // segundos mostrando o resultado antes de voltar ao lobby
+
+  // Rede
+  tickRede: 0.05, // o dono da sala manda o estado 20 vezes por segundo
+  folgaVelocidade: 1.2, // tolerância da checagem de velocidade (atraso de rede)
+
   // Paleta fixa dos 10 jogadores: distintas entre si e do branco do cenário.
   cores: [0xff4d4d, 0x4d7dff, 0xffe14d, 0x3dff8b, 0xff9a3d, 0xa06dff, 0x3de8ff, 0xff5ce1, 0xa8ff3d, 0xff8fb1],
 };

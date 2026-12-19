@@ -2,7 +2,9 @@
 
 Pega-pega online para até 10 jogadores. O pegador tem a tela totalmente escura e só "vê" pelo eco: os passos dos fugitivos soltam ondas sonoras que ricocheteiam nas paredes e fazem o cenário brilhar em branco e cada jogador brilhar na própria cor.
 
-Em desenvolvimento. Hoje existe um protótipo local da mecânica de eco, com você e 3 bots.
+Em desenvolvimento. Já dá para jogar online: um jogador cria a sala, passa o código de 5 letras e os outros entram (3 a 10 jogadores; o dono pode completar com bots). Também há um treino sozinho com bots.
+
+A conexão é P2P (WebRTC via PeerJS): o navegador de quem criou a sala roda a partida. Se ele sair, a partida acaba.
 
 ## Como rodar
 
@@ -11,7 +13,7 @@ npm install
 npm run dev
 ```
 
-Controles do protótipo: WASD ou setas para andar, Shift para andar devagar (fugitivo), Espaço para bater palma (pegador), Tab para trocar de papel.
+Controles: WASD ou setas para andar, Shift para andar devagar (fugitivo), Espaço para bater palma (pegador), Esc para sair. No treino, Tab troca de papel.
 
 ## Comandos
 
@@ -22,8 +24,10 @@ Controles do protótipo: WASD ou setas para andar, Shift para andar devagar (fug
 
 ## Estrutura
 
-- `src/logica/`: regras puras (mapa, colisão, eco), sem Phaser e sem rede
+- `src/logica/`: regras puras (mapa, colisão, eco, partida), sem Phaser e sem rede
+- `src/rede/`: salas P2P e mensagens
 - `src/cenas/`: cenas do Phaser
+- `src/ui.ts`: telas de menu e lobby
 - `src/config.ts`: números de balanceamento
 - `src/textos.ts`: textos da interface
 - `public/assets/`: sprites e imagens

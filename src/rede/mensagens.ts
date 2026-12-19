@@ -1,0 +1,43 @@
+// Mensagens trocadas entre os jogadores e o dono da sala.
+import type { Visao, Evento, Fase } from '../logica/partida.ts';
+
+export type MsgCliente =
+  | { t: 'entrar'; nome: string }
+  | { t: 'pos'; x: number; y: number; devagar: boolean; tp: number }
+  | { t: 'palma' }
+  | { t: 'trocarPapel' }
+  | { t: 'iniciar' }
+  | { t: 'bot' };
+
+export interface InfoLobby {
+  t: 'lobby';
+  codigo: string;
+  dono: string;
+  voce: string;
+  fase: Fase;
+  treino: boolean;
+  jogadores: { id: string; nome: string; cor: number; bot: boolean }[];
+}
+
+export type MsgServidor = Visao | Evento | InfoLobby | { t: 'recusado'; motivo: string };
+
+export const TAMANHO_NOME = 14;
+
+// Fronteira de confiança: o que chega de outro navegador pode ser qualquer coisa.
+export function validarMsgCliente(d: unknown): MsgCliente | null {
+  if (typeof d !== 'object' || d === null) return null;
+  const m = d as Record<string, unknown>;
+  const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  switch (m.t) {
+    case 'entrar':
+      return typeof m.nome === 'string' ? { t: 'entrar', nome: m.nome.trim().slice(0, TAMANHO_NOME) } : null;
+    case 'pos':
+      return num(m.x) && num(m.y) && num(m.tp) && typeof m.devagar === 'boolean'
+        ? { t: 'pos', x: m.x as number, y: m.y as number, devagar: m.devagar, tp: m.tp as number }
+        : null;
+    case 'palma': case 'trocarPapel': case 'iniciar': case 'bot':
+      return { t: m.t };
+    default:
+      return null;
+  }
+}

@@ -1,20 +1,17 @@
-// Protótipo local da mecânica de eco: você + 3 bots, sem rede.
-// Tab troca entre a visão do fugitivo (mapa visível) e a do pegador (tela escura, só ecos).
-// shortcut: bots andam ao acaso e "pegar" só os teleporta; a partida de verdade (infecção, rodadas) vem com o P2P.
+// Cena do jogo: desenha o que o dono da sala manda e move o próprio jogador na hora (sem esperar a rede).
+// Fugitivo e espectador veem o mapa e os jogadores; o pegador vê tela preta e só os ecos.
 import Phaser from 'phaser';
 import { CONFIG } from '../config.ts';
 import { TEXTOS } from '../textos.ts';
 import { PLANTA } from '../logica/planta.ts';
 import { criarMapa, moverComColisao, type Mapa } from '../logica/mapa.ts';
-import { lancarEco, jogadoresTocados, type Eco, type ToqueJogador } from '../logica/eco.ts';
+import { lancarEco, type Eco } from '../logica/eco.ts';
+import type { Visao, Evento } from '../logica/partida.ts';
+import type { Conexao } from '../rede/sala.ts';
+import type { MsgServidor, InfoLobby } from '../rede/mensagens.ts';
 
-type Papel = 'fugitivo' | 'pegador';
-
-interface Entidade {
-  id: string; x: number; y: number; cor: number;
-  andado: number; devagar: boolean; dirX: number; dirY: number; trocaDir: number;
-}
-interface EcoVivo { eco: Eco; ox: number; oy: number; cor: number; criado: number; fim: number; tocados: (ToqueJogador & { cor: number })[] }
+type EventoEco = Extract<Evento, { t: 'eco' }>;
+interface EcoVivo { eco: Eco; ox: number; oy: number; cor: number; criado: number; fim: number; tocados: EventoEco['tocados'] }
 interface Anel { x: number; y: number; raio: number; criado: number }
 interface Batida { x: number; y: number; vertical: boolean; criado: number }
 
@@ -23,34 +20,32 @@ const R = CONFIG.raioJogador;
 
 export class CenaJogo extends Phaser.Scene {
   private mapa!: Mapa;
-  private papel: Papel = 'fugitivo';
-  private jogador!: Entidade;
-  private bots: Entidade[] = [];
+  private con: Conexao | null = null;
+  private visao: Visao | null = null;
+  private lobby: InfoLobby | null = null;
+  private eu = { x: 0, y: 0 };
+  private teleporte = -1;
+  private devagar = false;
+  private andado = 0;
+  private mudou = false;
+  private ultimoEnvio = 0;
+  private ultimaBatida = 0;
+  private agora = 0;
+  private exibidos = new Map<string, { x: number; y: number }>(); // posições suavizadas dos outros
+  private nomes = new Map<string, Phaser.GameObjects.Text>();
   private ecos: EcoVivo[] = [];
   private aneis: Anel[] = [];
   private batidas: Batida[] = [];
+  private aviso = { texto: '', ate: 0 };
   private gMapa!: Phaser.GameObjects.Graphics;
   private g!: Phaser.GameObjects.Graphics;
   private hud!: Phaser.GameObjects.Text;
+  private textoAviso!: Phaser.GameObjects.Text;
   private teclas!: Record<string, Phaser.Input.Keyboard.Key>;
   private alvoCamera = { x: 0, y: 0 };
-  private recargaPalma = 0;
-  private ultimaBatida = 0;
-  private pegos = 0;
-  private agora = 0;
 
   constructor() {
     super('jogo');
-  }
-
-  init() {
-    this.papel = 'fugitivo';
-    this.bots = [];
-    this.ecos = [];
-    this.aneis = [];
-    this.batidas = [];
-    this.recargaPalma = 0;
-    this.pegos = 0;
   }
 
   create() {
@@ -58,50 +53,118 @@ export class CenaJogo extends Phaser.Scene {
     this.gMapa = this.add.graphics();
     this.desenharMapa();
     this.g = this.add.graphics();
+    this.hud = this.add.text(8, 6, '', { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' })
+      .setScrollFactor(0).setDepth(10);
+    this.textoAviso = this.add.text(CONFIG.telaLargura / 2, 60, '', {
+      fontFamily: 'monospace', fontSize: '16px', color: '#ffffff', backgroundColor: '#000000aa', padding: { x: 8, y: 4 },
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(10);
 
-    const nova = (id: string, p: { x: number; y: number }, cor: number): Entidade =>
-      ({ id, x: p.x, y: p.y, cor, andado: 0, devagar: false, dirX: 0, dirY: 0, trocaDir: 0 });
-    this.jogador = nova('voce', this.mapa.pontos('P')[0], CONFIG.cores[0]);
-    const fs = this.mapa.pontos('f');
-    this.bots = [1, 2, 3].map((i) => nova(`bot${i}`, fs[(i * 3) % fs.length], CONFIG.cores[i]));
-
-    this.alvoCamera = { x: this.jogador.x * T, y: this.jogador.y * T }; // a câmera já começa no jogador
+    const p = this.mapa.pontos('P')[0];
+    this.eu = { x: p.x, y: p.y };
+    this.alvoCamera = { x: p.x * T, y: p.y * T };
     const cam = this.cameras.main;
     cam.setBounds(0, 0, this.mapa.largura * T, this.mapa.altura * T);
     cam.startFollow(this.alvoCamera, true, 0.15, 0.15);
-    this.hud = this.add.text(8, 6, '', { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' })
-      .setScrollFactor(0).setDepth(10);
 
     const kb = this.input.keyboard!;
-    this.teclas = kb.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SHIFT,SPACE,TAB') as Record<string, Phaser.Input.Keyboard.Key>;
-    kb.on('keydown-TAB', () => this.trocarPapel());
-    kb.on('keydown-SPACE', () => this.palma());
-    this.trocarPapel('fugitivo');
+    this.teclas = kb.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SHIFT,SPACE,TAB,ESC') as Record<string, Phaser.Input.Keyboard.Key>;
+    kb.on('keydown-ESC', () => this.game.events.emit('sair-sala'));
+    kb.on('keydown-TAB', () => this.lobby?.treino && this.con?.enviar({ t: 'trocarPapel' }));
+    kb.on('keydown-SPACE', () => this.visao?.eu.papel === 'pegador' && this.con?.enviar({ t: 'palma' }));
+    this.teclado(false);
+    if (import.meta.env.DEV) Object.assign(window, { cena: this }); // para inspecionar no console durante testes
+    this.game.events.emit('cena-pronta', this);
+  }
+
+  // Com o menu aberto o teclado fica livre para digitar nos campos.
+  teclado(ativo: boolean) {
+    const kb = this.input.keyboard!;
+    kb.enabled = ativo;
+    if (ativo) kb.enableGlobalCapture();
+    else kb.disableGlobalCapture().resetKeys();
+  }
+
+  conectar(con: Conexao) {
+    this.limpar();
+    this.con = con;
+  }
+
+  desconectar() {
+    this.limpar();
+    this.gMapa.setVisible(true);
+  }
+
+  receber(msg: MsgServidor) {
+    switch (msg.t) {
+      case 'lobby': this.lobby = msg; break;
+      case 'estado': this.receberEstado(msg); break;
+      case 'eco': if (this.visao?.eu.papel === 'pegador') this.adicionarEco(msg); break;
+      case 'pego': this.avisar(msg.id === this.lobby?.voce ? TEXTOS.vocePego : TEXTOS.foiPego(this.nomeDe(msg.id)), 2.5); break;
+      case 'fim': this.avisar(TEXTOS.venceram[msg.vencedor], CONFIG.telaFim); break;
+    }
   }
 
   update(time: number, delta: number) {
     const dt = Math.min(0.05, delta / 1000); // limita o passo para a colisão nunca pular uma parede
     this.agora = time / 1000;
-    this.moverJogador(dt);
-    for (const b of this.bots) this.moverBot(b, dt);
-    if (this.papel === 'pegador') this.pegarBots();
-    this.recargaPalma = Math.max(0, this.recargaPalma - dt);
+    const v = this.visao;
+    if (v) {
+      const podeAndar = v.fase === 'jogando' && v.eu.papel !== 'espectador' && v.eu.congelado <= 0 && this.input.keyboard!.enabled;
+      if (podeAndar) this.moverEu(dt, v.eu.papel === 'pegador');
+      if (this.mudou && this.agora - this.ultimoEnvio >= CONFIG.tickRede) {
+        this.con?.enviar({ t: 'pos', x: this.eu.x, y: this.eu.y, devagar: this.devagar, tp: this.teleporte });
+        this.ultimoEnvio = this.agora;
+        this.mudou = false;
+      }
+      for (const o of v.outros) {
+        const e = this.exibidos.get(o.id)!;
+        const k = Math.hypot(o.x - e.x, o.y - e.y) > 3 ? 1 : Math.min(1, dt * 15); // longe demais = teleporte, pula direto
+        e.x += (o.x - e.x) * k;
+        e.y += (o.y - e.y) * k;
+      }
+    }
     this.ecos = this.ecos.filter((e) => e.fim > this.agora);
     this.aneis = this.aneis.filter((a) => this.agora - a.criado < 0.5);
     this.batidas = this.batidas.filter((b) => this.agora - b.criado < 0.4);
-    this.alvoCamera.x = this.jogador.x * T;
-    this.alvoCamera.y = this.jogador.y * T;
+    this.alvoCamera.x = this.eu.x * T;
+    this.alvoCamera.y = this.eu.y * T;
     this.desenhar();
   }
 
-  private trocarPapel(papel: Papel = this.papel === 'fugitivo' ? 'pegador' : 'fugitivo') {
-    this.papel = papel;
-    this.gMapa.setVisible(papel === 'fugitivo');
+  private limpar() {
+    this.con = null;
+    this.visao = null;
+    this.lobby = null;
+    this.teleporte = -1;
+    this.exibidos.clear();
+    this.ecos = [];
     this.aneis = [];
     this.batidas = [];
+    this.aviso.ate = 0;
   }
 
-  private moverJogador(dt: number) {
+  private receberEstado(v: Visao) {
+    const trocouPapel = this.visao?.eu.papel !== v.eu.papel;
+    this.visao = v;
+    if (v.eu.corrigir || v.eu.teleporte !== this.teleporte) {
+      this.eu.x = v.eu.x;
+      this.eu.y = v.eu.y;
+      this.teleporte = v.eu.teleporte;
+      this.andado = 0;
+      this.cameras.main.centerOn(this.eu.x * T, this.eu.y * T); // sem deslizar a câmera pelo mapa
+    }
+    if (trocouPapel) {
+      this.ecos = [];
+      this.aneis = [];
+      this.batidas = [];
+      this.gMapa.setVisible(v.eu.papel !== 'pegador');
+    }
+    const ids = new Set(v.outros.map((o) => o.id));
+    for (const id of this.exibidos.keys()) if (!ids.has(id)) this.exibidos.delete(id);
+    for (const o of v.outros) if (!this.exibidos.has(o.id)) this.exibidos.set(o.id, { x: o.x, y: o.y });
+  }
+
+  private moverEu(dt: number, pegador: boolean) {
     const k = this.teclas;
     let ix = Number(k.D.isDown || k.RIGHT.isDown) - Number(k.A.isDown || k.LEFT.isDown);
     let iy = Number(k.S.isDown || k.DOWN.isDown) - Number(k.W.isDown || k.UP.isDown);
@@ -109,86 +172,46 @@ export class CenaJogo extends Phaser.Scene {
     if (len === 0) return;
     ix /= len;
     iy /= len;
-    const j = this.jogador;
-    const pegador = this.papel === 'pegador';
-    j.devagar = !pegador && k.SHIFT.isDown;
-    const vel = pegador ? CONFIG.velPegador : j.devagar ? CONFIG.velDevagar : CONFIG.velCorrida;
-    const m = moverComColisao(this.mapa, j.x, j.y, ix * vel * dt, iy * vel * dt, R);
-    const andou = Math.hypot(m.x - j.x, m.y - j.y);
-    j.x = m.x;
-    j.y = m.y;
+    this.devagar = !pegador && k.SHIFT.isDown;
+    const vel = pegador ? CONFIG.velPegador : this.devagar ? CONFIG.velDevagar : CONFIG.velCorrida;
+    const m = moverComColisao(this.mapa, this.eu.x, this.eu.y, ix * vel * dt, iy * vel * dt, R);
+    const andou = Math.hypot(m.x - this.eu.x, m.y - this.eu.y);
+    this.eu.x = m.x;
+    this.eu.y = m.y;
+    this.mudou ||= andou > 0;
     if (pegador) {
       // Os passos do pegador não acendem nada; só a batida na parede dá um retorno.
       if ((m.bateuX || m.bateuY) && this.agora - this.ultimaBatida > CONFIG.batidaIntervalo) {
         this.ultimaBatida = this.agora;
         this.batidas.push(m.bateuX
-          ? { x: j.x + Math.sign(ix) * R, y: j.y, vertical: true, criado: this.agora }
-          : { x: j.x, y: j.y + Math.sign(iy) * R, vertical: false, criado: this.agora });
+          ? { x: m.x + Math.sign(ix) * R, y: m.y, vertical: true, criado: this.agora }
+          : { x: m.x, y: m.y + Math.sign(iy) * R, vertical: false, criado: this.agora });
       }
-    } else if (this.contarPasso(j, andou)) {
-      const p = j.devagar ? CONFIG.passoDevagar : CONFIG.passoCorrida;
-      this.aneis.push({ x: j.x, y: j.y, raio: p.alcance / 4, criado: this.agora });
+      return;
+    }
+    // O anel do próprio passo é só visual; o eco de verdade quem gera é o dono da sala.
+    const p = this.devagar ? CONFIG.passoDevagar : CONFIG.passoCorrida;
+    this.andado += andou;
+    if (this.andado >= p.distancia) {
+      this.andado = 0;
+      this.aneis.push({ x: m.x, y: m.y, raio: p.alcance / 4, criado: this.agora });
     }
   }
 
-  private moverBot(b: Entidade, dt: number) {
-    b.trocaDir -= dt;
-    if (b.trocaDir <= 0) {
-      const parado = Math.random() < 0.2;
-      const a = Math.random() * Math.PI * 2;
-      b.dirX = parado ? 0 : Math.cos(a);
-      b.dirY = parado ? 0 : Math.sin(a);
-      b.devagar = Math.random() < 0.3;
-      b.trocaDir = 1 + Math.random() * 2;
-    }
-    if (b.dirX === 0 && b.dirY === 0) return;
-    const vel = b.devagar ? CONFIG.velDevagar : CONFIG.velCorrida;
-    const m = moverComColisao(this.mapa, b.x, b.y, b.dirX * vel * dt, b.dirY * vel * dt, R);
-    const andou = Math.hypot(m.x - b.x, m.y - b.y);
-    b.x = m.x;
-    b.y = m.y;
-    if (m.bateuX || m.bateuY) b.trocaDir = 0;
-    if (this.contarPasso(b, andou)) {
-      const p = b.devagar ? CONFIG.passoDevagar : CONFIG.passoCorrida;
-      this.emitirEco(b, p.alcance, p.raios);
-    }
-  }
-
-  // Soma a distância andada e diz se completou um passo.
-  private contarPasso(e: Entidade, andou: number) {
-    e.andado += andou;
-    const distancia = e.devagar ? CONFIG.passoDevagar.distancia : CONFIG.passoCorrida.distancia;
-    if (e.andado < distancia) return false;
-    e.andado = 0;
-    return true;
-  }
-
-  private emitirEco(origem: Entidade, alcance: number, raios: number) {
-    const eco = lancarEco(this.mapa, origem.x, origem.y, alcance, raios, CONFIG.ricochetes);
-    const alvos = this.bots.filter((b) => b !== origem);
-    const tocados = jogadoresTocados(eco, alvos, R)
-      .map((t) => ({ ...t, cor: this.bots.find((b) => b.id === t.id)!.cor }));
+  private adicionarEco(e: EventoEco) {
     this.ecos.push({
-      eco, ox: origem.x, oy: origem.y, cor: origem.cor, criado: this.agora, tocados,
-      fim: this.agora + alcance / CONFIG.velSom + CONFIG.brilhoDuracao,
+      eco: lancarEco(this.mapa, e.ox, e.oy, e.alcance, e.raios, CONFIG.ricochetes),
+      ox: e.ox, oy: e.oy, cor: e.cor, criado: this.agora, tocados: e.tocados,
+      fim: this.agora + e.alcance / CONFIG.velSom + CONFIG.brilhoDuracao,
     });
   }
 
-  private palma() {
-    if (this.papel !== 'pegador' || this.recargaPalma > 0) return;
-    this.recargaPalma = CONFIG.palma.recarga;
-    this.emitirEco(this.jogador, CONFIG.palma.alcance, CONFIG.palma.raios);
+  private avisar(texto: string, segundos: number) {
+    this.aviso = { texto, ate: this.agora + segundos };
   }
 
-  private pegarBots() {
-    const fs = this.mapa.pontos('f');
-    for (const b of this.bots) {
-      if (Math.hypot(b.x - this.jogador.x, b.y - this.jogador.y) > R * 2) continue;
-      this.pegos++;
-      const p = fs[Math.floor(Math.random() * fs.length)];
-      b.x = p.x;
-      b.y = p.y;
-    }
+  private nomeDe(id: string) {
+    return this.lobby?.jogadores.find((j) => j.id === id)?.nome ?? '?';
   }
 
   private desenharMapa() {
@@ -202,33 +225,84 @@ export class CenaJogo extends Phaser.Scene {
 
   private desenhar() {
     const g = this.g;
-    const j = this.jogador;
     g.clear();
-    if (this.papel === 'fugitivo') {
-      for (const e of [...this.bots, j]) {
-        g.fillStyle(e.cor, 1);
-        g.fillCircle(e.x * T, e.y * T, R * T);
+    const v = this.visao;
+    const comNome = new Set<string>();
+    this.textoAviso.setVisible(this.agora < this.aviso.ate).setText(this.aviso.texto);
+    if (!v) {
+      this.hud.setText('');
+      this.esconderNomesFora(comNome);
+      return;
+    }
+    const pegador = v.eu.papel === 'pegador';
+    if (pegador) {
+      for (const e of this.ecos) this.desenharEco(e);
+      for (const b of this.batidas) {
+        const h = CONFIG.trechoParede * T;
+        g.lineStyle(2, 0xffffff, 1 - (this.agora - b.criado) / 0.4);
+        if (b.vertical) g.lineBetween(b.x * T, b.y * T - h, b.x * T, b.y * T + h);
+        else g.lineBetween(b.x * T - h, b.y * T, b.x * T + h, b.y * T);
       }
+    } else {
       for (const a of this.aneis) {
         const k = (this.agora - a.criado) / 0.5;
         g.lineStyle(1, 0xffffff, 0.6 * (1 - k));
         g.strokeCircle(a.x * T, a.y * T, a.raio * T * k);
       }
-      this.hud.setText(`${TEXTOS.fugitivo}\n${TEXTOS.ajudaFugitivo}`);
-      return;
     }
-    for (const e of this.ecos) this.desenharEco(e);
-    for (const b of this.batidas) {
-      const a = 1 - (this.agora - b.criado) / 0.4;
-      const h = CONFIG.trechoParede * T;
-      g.lineStyle(2, 0xffffff, a);
-      if (b.vertical) g.lineBetween(b.x * T, b.y * T - h, b.x * T, b.y * T + h);
-      else g.lineBetween(b.x * T - h, b.y * T, b.x * T + h, b.y * T);
+
+    // Outros jogadores: para o pegador, só os aliados (contorno fraco); para o fugitivo, todos.
+    for (const o of v.outros) {
+      const e = this.exibidos.get(o.id)!;
+      if (pegador) {
+        g.lineStyle(1, o.cor, 0.5);
+        g.strokeCircle(e.x * T, e.y * T, R * T);
+      } else {
+        this.desenharBoneco(e.x, e.y, o.cor, o.papel === 'pegador');
+      }
+      this.nome(o.id, o.nome, e.x, e.y, pegador ? 0.5 : 1);
+      comNome.add(o.id);
     }
-    g.lineStyle(1, j.cor, 0.4);
-    g.strokeCircle(j.x * T, j.y * T, R * T);
-    const palma = this.recargaPalma > 0 ? TEXTOS.palmaRecarga(this.recargaPalma) : TEXTOS.palmaPronta;
-    this.hud.setText(`${TEXTOS.pegador} | ${palma} | ${TEXTOS.pegos(this.pegos)}\n${TEXTOS.ajudaPegador}`);
+    const minhaCor = this.lobby?.jogadores.find((j) => j.id === this.lobby?.voce)?.cor ?? 0xffffff;
+    if (pegador) {
+      g.lineStyle(1, minhaCor, 0.4);
+      g.strokeCircle(this.eu.x * T, this.eu.y * T, R * T);
+    } else if (v.eu.papel === 'fugitivo') {
+      this.desenharBoneco(this.eu.x, this.eu.y, minhaCor, false);
+    }
+    this.esconderNomesFora(comNome);
+
+    const papel = pegador ? TEXTOS.pegador : v.eu.papel === 'fugitivo' ? TEXTOS.fugitivo : TEXTOS.espectador;
+    const status = pegador
+      ? v.eu.congelado > 0 ? TEXTOS.congelado(v.eu.congelado) : v.eu.palma > 0 ? TEXTOS.palmaRecarga(v.eu.palma) : TEXTOS.palmaPronta
+      : '';
+    const linha1 = [papel, v.restante !== null && TEXTOS.tempo(v.restante), !this.lobby?.treino && TEXTOS.restantes(v.fugitivos), status]
+      .filter(Boolean).join(' | ');
+    const ajuda = v.eu.papel === 'espectador' ? '' : (pegador ? TEXTOS.ajudaPegador : TEXTOS.ajudaFugitivo) + (this.lobby?.treino ? TEXTOS.ajudaTreino : '');
+    this.hud.setText(`${linha1}\n${ajuda}`);
+  }
+
+  // Placeholder até o sprite do GPT chegar: círculo na cor do jogador; pegador ganha uma faixa escura (a venda).
+  private desenharBoneco(x: number, y: number, cor: number, venda: boolean) {
+    this.g.fillStyle(cor, 1);
+    this.g.fillCircle(x * T, y * T, R * T);
+    if (venda) {
+      this.g.fillStyle(0x111111, 1);
+      this.g.fillRect((x - R) * T, (y - R * 0.45) * T, R * 2 * T, R * 0.5 * T);
+    }
+  }
+
+  private nome(id: string, texto: string, x: number, y: number, alfa: number) {
+    let t = this.nomes.get(id);
+    if (!t) {
+      t = this.add.text(0, 0, '', { fontFamily: 'monospace', fontSize: '8px', color: '#ffffff' }).setOrigin(0.5, 1).setDepth(5);
+      this.nomes.set(id, t);
+    }
+    t.setText(texto).setPosition(x * T, (y - R) * T - 2).setAlpha(alfa).setVisible(true);
+  }
+
+  private esconderNomesFora(comNome: Set<string>) {
+    for (const [id, t] of this.nomes) if (!comNome.has(id)) t.setVisible(false);
   }
 
   private desenharEco(e: EcoVivo) {
