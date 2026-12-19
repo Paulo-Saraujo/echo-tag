@@ -9,7 +9,9 @@ export type MsgCliente =
   | { t: 'trocarPapel' }
   | { t: 'iniciar' }
   | { t: 'bot' }
-  | { t: 'rodadas'; n: number };
+  | { t: 'rodadas'; n: number }
+  | { t: 'cor'; cor: number }
+  | { t: 'chat'; texto: string };
 
 export interface InfoLobby {
   t: 'lobby';
@@ -25,6 +27,7 @@ export interface InfoLobby {
 export type MsgServidor = Visao | Evento | InfoLobby | { t: 'recusado'; motivo: string };
 
 export const TAMANHO_NOME = 14;
+export const TAMANHO_CHAT = 100;
 
 // Fronteira de confiança: o que chega de outro navegador pode ser qualquer coisa.
 export function validarMsgCliente(d: unknown): MsgCliente | null {
@@ -42,6 +45,10 @@ export function validarMsgCliente(d: unknown): MsgCliente | null {
         : null;
     case 'rodadas':
       return num(m.n) ? { t: 'rodadas', n: m.n as number } : null;
+    case 'cor':
+      return num(m.cor) ? { t: 'cor', cor: m.cor as number } : null;
+    case 'chat':
+      return typeof m.texto === 'string' ? { t: 'chat', texto: m.texto.trim().slice(0, TAMANHO_CHAT) } : null;
     case 'palma': case 'trocarPapel': case 'iniciar': case 'bot': case 'sair':
       return { t: m.t };
     default:

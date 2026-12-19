@@ -21,7 +21,8 @@ export interface Jogador {
 export type Evento =
   | { t: 'eco'; origem: string; ox: number; oy: number; cor: number; alcance: number; raios: number; palma: boolean; tocados: (ToqueJogador & { cor: number })[] }
   | { t: 'pego'; id: string; por: string }
-  | { t: 'fim'; vencedor: 'pegadores' | 'fugitivos'; rodada: number; total: number; final: boolean; placar: Placar };
+  | { t: 'fim'; vencedor: 'pegadores' | 'fugitivos'; rodada: number; total: number; final: boolean; placar: Placar }
+  | { t: 'chat'; nome: string; cor: number; texto: string };
 
 export type Placar = { id: string; nome: string; cor: number; pontos: number }[];
 
@@ -89,6 +90,22 @@ export class Partida {
     if (!j) return;
     j.voltaAte = 0;
     j.corrigir = true; // o cliente novo começa sem saber onde está
+  }
+
+  // Cor escolhida no lobby: só da paleta e sem repetir.
+  escolherCor(id: string, cor: number): boolean {
+    const j = this.jogadores.get(id);
+    if (!j || this.fase !== 'lobby' || !CONFIG.cores.includes(cor)) return false;
+    for (const o of this.jogadores.values()) if (o !== j && o.cor === cor) return false;
+    j.cor = cor;
+    return true;
+  }
+
+  // Chat só no lobby e no placar entre rodadas.
+  falar(id: string, texto: string) {
+    const j = this.jogadores.get(id);
+    texto = texto.trim();
+    if (j && texto && this.fase !== 'jogando') this.eventos.push({ t: 'chat', nome: j.nome, cor: j.cor, texto });
   }
 
   definirRodadas(n: number) {

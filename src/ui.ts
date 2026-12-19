@@ -2,7 +2,7 @@
 import { CONFIG } from './config.ts';
 import { TEXTOS } from './textos.ts';
 import { criarSala, entrarSala, type Conexao } from './rede/sala.ts';
-import { TAMANHO_NOME, type InfoLobby, type MsgServidor } from './rede/mensagens.ts';
+import { TAMANHO_NOME, TAMANHO_CHAT, type InfoLobby, type MsgServidor } from './rede/mensagens.ts';
 import type { CenaJogo } from './cenas/CenaJogo.ts';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...filhos: (Node | string)[]) {
@@ -14,9 +14,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string,
 
 const mensagemErro = (motivo: string) => TEXTOS.erros[motivo] ?? TEXTOS.erroGenerico;
 
+const corCss = (cor: number) => `#${cor.toString(16).padStart(6, '0')}`;
+
 function bolinha(cor: number) {
   const b = el('span', { className: 'cor' });
-  b.style.background = `#${cor.toString(16).padStart(6, '0')}`;
+  b.style.background = corCss(cor);
   return b;
 }
 
@@ -27,10 +29,34 @@ export function iniciarUI(cena: CenaJogo) {
   let tela: 'menu' | 'lobby' | 'placar' | 'reconectando' | null = null;
 
   const mostrar = (qual: typeof tela, ...filhos: (Node | string)[]) => {
+    const foco = document.activeElement;
     tela = qual;
-    raiz.replaceChildren(el('div', { className: 'painel' }, ...filhos));
+    const largo = qual === 'lobby' || qual === 'placar'; // com o chat ao lado
+    raiz.replaceChildren(el('div', { className: largo ? 'painel largo' : 'painel' }, ...filhos));
+    if (foco instanceof HTMLElement && raiz.contains(foco)) foco.focus(); // o campo do chat sobrevive à troca de tela
     raiz.hidden = false;
     cena.teclado(false);
+  };
+
+  // Chat do lobby e do placar: um elemento só, reaproveitado a cada tela, para não perder o que está sendo digitado.
+  const mensagens = el('ul', { className: 'mensagens' });
+  mensagens.setAttribute('aria-live', 'polite');
+  const campoChat = el('input', { maxLength: TAMANHO_CHAT, placeholder: TEXTOS.chatDica });
+  campoChat.setAttribute('aria-label', TEXTOS.chatDica);
+  const enviarChat = () => {
+    if (!campoChat.value.trim()) return;
+    con?.enviar({ t: 'chat', texto: campoChat.value });
+    campoChat.value = '';
+  };
+  campoChat.onkeydown = (e) => e.key === 'Enter' && enviarChat();
+  const chat = el('div', { className: 'chat' },
+    el('h3', { textContent: TEXTOS.chat }),
+    mensagens,
+    el('div', { className: 'linha' }, campoChat, el('button', { textContent: TEXTOS.enviar, onclick: enviarChat })));
+  const receberChat = (m: { nome: string; cor: number; texto: string }) => {
+    mensagens.append(el('li', {}, bolinha(m.cor), el('strong', { textContent: m.nome }), el('span', { textContent: m.texto })));
+    while (mensagens.children.length > 50) mensagens.firstElementChild!.remove();
+    mensagens.scrollTop = mensagens.scrollHeight;
   };
   const esconder = () => {
     tela = null;
@@ -41,6 +67,7 @@ export function iniciarUI(cena: CenaJogo) {
   function sair(erro = '') {
     con?.sair();
     con = null;
+    mensagens.replaceChildren();
     cena.desconectar();
     telaMenu(erro);
   }
@@ -56,6 +83,8 @@ export function iniciarUI(cena: CenaJogo) {
         else if (tela === 'menu' || tela === 'reconectando') esconder(); // partida em andamento: joga ou assiste
       } else if (msg.t === 'fim') {
         telaPlacar(msg);
+      } else if (msg.t === 'chat') {
+        receberChat(msg);
       } else if (msg.t === 'estado' && msg.fase === 'jogando' && tela) {
         esconder();
       }
@@ -159,6 +188,15 @@ export function iniciarUI(cena: CenaJogo) {
           el('strong', { textContent: String(l.rodadas) }),
           botaoRodadas('+', TEXTOS.maisRodadas, l.rodadas + 1))
       : el('p', { className: 'rodadas', textContent: `${TEXTOS.rodadas}: ${l.rodadas}` });
+    const minhaCor = l.jogadores.find((j) => j.id === l.voce)?.cor;
+    const usadas = new Set(l.jogadores.filter((j) => j.id !== l.voce).map((j) => j.cor));
+    const paleta = el('div', { className: 'paleta' }, ...CONFIG.cores.map((cor, i) => {
+      const b = el('button', { className: 'amostra', title: TEXTOS.nomesCores[i], disabled: usadas.has(cor), onclick: () => con?.enviar({ t: 'cor', cor }) });
+      b.style.background = corCss(cor);
+      b.setAttribute('aria-label', TEXTOS.nomesCores[i]);
+      b.setAttribute('aria-pressed', String(cor === minhaCor));
+      return b;
+    }));
     const copiar = el('button', { textContent: TEXTOS.copiar, className: 'secundario' });
     copiar.onclick = () => navigator.clipboard.writeText(l.codigo).then(() => (copiar.textContent = TEXTOS.copiado));
     const poucos = l.jogadores.length < CONFIG.minJogadores;
@@ -174,14 +212,18 @@ export function iniciarUI(cena: CenaJogo) {
       : [el('p', { className: 'status', textContent: TEXTOS.esperandoDono })];
     mostrar(
       'lobby',
-      el('h2', { textContent: TEXTOS.sala }),
-      el('p', { className: 'codigo-grande', textContent: l.codigo }),
-      copiar,
-      el('h3', { textContent: TEXTOS.jogadores(l.jogadores.length, CONFIG.maxJogadores) }),
-      lista,
-      rodadas,
-      ...acoes,
-      el('button', { textContent: TEXTOS.sair, className: 'secundario', onclick: () => sair() }),
+      el('div', { className: 'coluna' },
+        el('h2', { textContent: TEXTOS.sala }),
+        el('p', { className: 'codigo-grande', textContent: l.codigo }),
+        copiar,
+        el('h3', { textContent: TEXTOS.jogadores(l.jogadores.length, CONFIG.maxJogadores) }),
+        lista,
+        el('h3', { textContent: TEXTOS.suaCor }),
+        paleta,
+        rodadas,
+        ...acoes,
+        el('button', { textContent: TEXTOS.sair, className: 'secundario', onclick: () => sair() })),
+      chat,
     );
   }
 
@@ -192,11 +234,13 @@ export function iniciarUI(cena: CenaJogo) {
         bolinha(l.cor), `${i + 1}. ${l.nome}`, el('span', { className: 'pontos', textContent: TEXTOS.pontos(l.pontos) }))));
     mostrar(
       'placar',
-      el('h2', { textContent: fim.final ? TEXTOS.fimPartida : TEXTOS.rodadaDe(fim.rodada, fim.total) }),
-      el('p', { className: 'destaque', textContent: TEXTOS.venceram[fim.vencedor] }),
-      fim.final && melhores.length ? el('p', { className: 'destaque', textContent: TEXTOS.vencedorPartida(melhores) }) : '',
-      lista,
-      el('p', { className: 'status', textContent: fim.final ? TEXTOS.voltandoLobby : TEXTOS.proximaRodada }),
+      el('div', { className: 'coluna' },
+        el('h2', { textContent: fim.final ? TEXTOS.fimPartida : TEXTOS.rodadaDe(fim.rodada, fim.total) }),
+        el('p', { className: 'destaque', textContent: TEXTOS.venceram[fim.vencedor] }),
+        fim.final && melhores.length ? el('p', { className: 'destaque', textContent: TEXTOS.vencedorPartida(melhores) }) : '',
+        lista,
+        el('p', { className: 'status', textContent: fim.final ? TEXTOS.voltandoLobby : TEXTOS.proximaRodada })),
+      chat,
     );
   }
 

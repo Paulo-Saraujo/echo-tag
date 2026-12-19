@@ -80,6 +80,8 @@ export async function criarSala(nome: string, treino: boolean): Promise<Conexao>
       case 'iniciar': if (id === DONO && partida.iniciar()) avisarLobby(); break;
       case 'bot': if (id === DONO && partida.fase === 'lobby' && adicionarBot()) avisarLobby(); break;
       case 'rodadas': if (id === DONO) { partida.definirRodadas(msg.n); avisarLobby(); } break;
+      case 'cor': if (partida.escolherCor(id, msg.cor)) avisarLobby(); break;
+      case 'chat': partida.falar(id, msg.texto); break;
       case 'sair': if (id !== DONO) { remotos.delete(id); partida.sair(id); avisarLobby(); } break;
     }
   };

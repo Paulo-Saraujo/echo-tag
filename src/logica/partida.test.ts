@@ -204,3 +204,26 @@ test('anti-trapaça do fugitivo: recebe só quem está na linha de visão, e nen
   assert.equal(p.recebe(peg.id, eco), true);
   assert.equal(p.recebe(fugs[0].id, { t: 'pego', id: fugs[1].id, por: peg.id }), true);
 });
+
+test('cor no lobby: só da paleta e sem repetir; chat só fora da rodada', () => {
+  const p = new Partida(mapa, false, () => 0.5);
+  const a = p.entrar('a', 'Ana')!;
+  const b = p.entrar('b', 'Bia')!;
+  p.entrar('c', 'Caio');
+  assert.equal(p.escolherCor('a', b.cor), false); // já é da Bia
+  assert.equal(p.escolherCor('a', 0x123456), false); // fora da paleta
+  const livre = CONFIG.cores.find((c) => ![...p.jogadores.values()].some((j) => j.cor === c))!;
+  assert.equal(p.escolherCor('a', livre), true);
+  assert.equal(a.cor, livre);
+  p.falar('a', '  oi  ');
+  p.falar('b', '   ');
+  assert.deepEqual(p.tirarEventos(), [{ t: 'chat', nome: 'Ana', cor: livre, texto: 'oi' }]);
+  p.iniciar();
+  assert.equal(p.escolherCor('a', a.cor === CONFIG.cores[9] ? CONFIG.cores[8] : CONFIG.cores[9]), false); // só no lobby
+  p.falar('a', 'durante a rodada');
+  assert.equal(p.tirarEventos().some((e) => e.t === 'chat'), false);
+  p.fimRodada = p.tempo + 0.1;
+  p.atualizar(0.2); // placar entre rodadas
+  p.falar('b', 'gg');
+  assert.ok(p.tirarEventos().some((e) => e.t === 'chat' && e.texto === 'gg'));
+});

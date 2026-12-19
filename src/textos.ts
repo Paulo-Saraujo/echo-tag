@@ -25,6 +25,11 @@ export const TEXTOS = {
   minimo: (n: number) => `Precisa de pelo menos ${n} jogadores.`,
   esperandoDono: 'Esperando o dono da sala começar...',
   avisoAba: 'Dono da sala: mantenha esta aba aberta durante a partida.',
+  suaCor: 'Sua cor',
+  nomesCores: ['Vermelho', 'Azul', 'Amarelo', 'Verde', 'Laranja', 'Roxo', 'Ciano', 'Magenta', 'Lima', 'Rosa'], // na ordem de CONFIG.cores
+  chat: 'Chat',
+  chatDica: 'Escreva uma mensagem',
+  enviar: 'Enviar',
   rodadas: 'Rodadas',
   menosRodadas: 'Menos rodadas',
   maisRodadas: 'Mais rodadas',
