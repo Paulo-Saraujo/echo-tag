@@ -16,9 +16,14 @@ type EventoEco = Extract<Evento, { t: 'eco' }>;
 interface EcoVivo { eco: Eco; ox: number; oy: number; cor: number; criado: number; fim: number; tocados: EventoEco['tocados'] }
 interface Anel { x: number; y: number; raio: number; criado: number }
 interface Batida { x: number; y: number; vertical: boolean; criado: number }
+interface Pose { x: number; y: number; linha: number; andado: number }
+interface Boneco { corpo: Phaser.GameObjects.Sprite; camisa: Phaser.GameObjects.Sprite; venda: Phaser.GameObjects.Sprite }
 
 const T = CONFIG.tile;
 const R = CONFIG.raioJogador;
+const QUADRO = 256; // cada quadro das folhas do GPT: 32 pixels de arte em blocos de 8x8
+const ESCALA_BONECO = T / QUADRO; // reduz 8x: um pixel de arte vira um pixel do jogo
+const PASSO_ANIMACAO = 0.35; // blocos andados por quadro da caminhada
 
 export class CenaJogo extends Phaser.Scene {
   private mapa!: Mapa;
@@ -33,13 +38,16 @@ export class CenaJogo extends Phaser.Scene {
   private ultimoEnvio = 0;
   private ultimaBatida = 0;
   private agora = 0;
+  private dt = 1 / 60;
   private exibidos = new Map<string, { x: number; y: number }>(); // posições suavizadas dos outros
   private nomes = new Map<string, Phaser.GameObjects.Text>();
+  private bonecos = new Map<string, Boneco>();
+  private poses = new Map<string, Pose>();
   private ecos: EcoVivo[] = [];
   private aneis: Anel[] = [];
   private batidas: Batida[] = [];
   private aviso = { texto: '', ate: 0 };
-  private gMapa!: Phaser.GameObjects.Graphics;
+  private fundo!: Phaser.GameObjects.Image;
   private g!: Phaser.GameObjects.Graphics;
   private hud!: Phaser.GameObjects.Text;
   private textoAviso!: Phaser.GameObjects.Text;
@@ -50,10 +58,17 @@ export class CenaJogo extends Phaser.Scene {
     super('jogo');
   }
 
+  preload() {
+    this.load.image('mapa', 'assets/imagens/mapa-casa.png');
+    for (const nome of ['personagem', 'personagem-camisa', 'venda'])
+      this.load.spritesheet(nome, `assets/sprites/${nome}.png`, { frameWidth: QUADRO, frameHeight: QUADRO });
+  }
+
   create() {
     this.mapa = criarMapa(PLANTA);
-    this.gMapa = this.add.graphics();
-    this.desenharMapa();
+    // A arte do mapa segue a planta (a colisão); ela é 1536x1024 e o mundo 60x40 blocos, então amplia 1,25x.
+    this.textures.get('mapa').setFilter(Phaser.Textures.FilterMode.LINEAR); // ampliação fracionada fica mais limpa suavizada
+    this.fundo = this.add.image(0, 0, 'mapa').setOrigin(0).setDisplaySize(this.mapa.largura * T, this.mapa.altura * T);
     this.g = this.add.graphics();
     this.hud = this.add.text(8, 6, '', { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' })
       .setScrollFactor(0).setDepth(10);
@@ -93,7 +108,7 @@ export class CenaJogo extends Phaser.Scene {
 
   desconectar() {
     this.limpar();
-    this.gMapa.setVisible(true);
+    this.fundo.setVisible(true);
   }
 
   receber(msg: MsgServidor) {
@@ -114,6 +129,7 @@ export class CenaJogo extends Phaser.Scene {
 
   update(time: number, delta: number) {
     const dt = Math.min(0.05, delta / 1000); // limita o passo para a colisão nunca pular uma parede
+    this.dt = dt;
     this.agora = time / 1000;
     const v = this.visao;
     if (v) {
@@ -145,6 +161,7 @@ export class CenaJogo extends Phaser.Scene {
     this.lobby = null;
     this.teleporte = -1;
     this.exibidos.clear();
+    this.poses.clear();
     this.ecos = [];
     this.aneis = [];
     this.batidas = [];
@@ -165,7 +182,7 @@ export class CenaJogo extends Phaser.Scene {
       this.ecos = [];
       this.aneis = [];
       this.batidas = [];
-      this.gMapa.setVisible(v.eu.papel !== 'pegador');
+      this.fundo.setVisible(v.eu.papel !== 'pegador');
     }
     const ids = new Set(v.outros.map((o) => o.id));
     for (const id of this.exibidos.keys()) if (!ids.has(id)) this.exibidos.delete(id);
@@ -226,24 +243,17 @@ export class CenaJogo extends Phaser.Scene {
     return this.lobby?.jogadores.find((j) => j.id === id)?.nome ?? '?';
   }
 
-  private desenharMapa() {
-    const cores: Record<string, number> = { '#': 0x9aa0b4, m: 0x7a5a3a };
-    for (let y = 0; y < this.mapa.altura; y++)
-      for (let x = 0; x < this.mapa.largura; x++) {
-        this.gMapa.fillStyle(cores[this.mapa.celula(x, y)] ?? 0x2a2d3a, 1);
-        this.gMapa.fillRect(x * T, y * T, T, T);
-      }
-  }
-
   private desenhar() {
     const g = this.g;
     g.clear();
     const v = this.visao;
     const comNome = new Set<string>();
+    const comBoneco = new Set<string>();
     this.textoAviso.setVisible(this.agora < this.aviso.ate).setText(this.aviso.texto);
     if (!v || v.fase === 'lobby') {
       this.hud.setText('');
       this.esconderNomesFora(comNome);
+      this.esconderBonecosFora(comBoneco);
       return;
     }
     const pegador = v.eu.papel === 'pegador';
@@ -273,7 +283,8 @@ export class CenaJogo extends Phaser.Scene {
         g.lineStyle(1, o.cor, 0.5);
         g.strokeCircle(e.x * T, e.y * T, R * T);
       } else {
-        this.desenharBoneco(e.x, e.y, o.cor, o.papel === 'pegador');
+        this.desenharBoneco(o.id, e.x, e.y, o.cor, o.papel === 'pegador');
+        comBoneco.add(o.id);
       }
       this.nome(o.id, o.nome, e.x, e.y, pegador ? 0.5 : 1);
       comNome.add(o.id);
@@ -283,9 +294,11 @@ export class CenaJogo extends Phaser.Scene {
       g.lineStyle(1, minhaCor, 0.4);
       g.strokeCircle(this.eu.x * T, this.eu.y * T, R * T);
     } else if (v.eu.papel === 'fugitivo') {
-      this.desenharBoneco(this.eu.x, this.eu.y, minhaCor, false);
+      this.desenharBoneco('eu', this.eu.x, this.eu.y, minhaCor, false);
+      comBoneco.add('eu');
     }
     this.esconderNomesFora(comNome);
+    this.esconderBonecosFora(comBoneco);
 
     const papel = pegador ? TEXTOS.pegador : v.eu.papel === 'fugitivo' ? TEXTOS.fugitivo : TEXTOS.espectador;
     const status = pegador
@@ -308,14 +321,32 @@ export class CenaJogo extends Phaser.Scene {
         if (!celulaVisivel(this.mapa, this.eu.x, this.eu.y, tx, ty)) this.g.fillRect(tx * T, ty * T, T, T);
   }
 
-  // Placeholder até o sprite do GPT chegar: círculo na cor do jogador; pegador ganha uma faixa escura (a venda).
-  private desenharBoneco(x: number, y: number, cor: number, venda: boolean) {
-    this.g.fillStyle(cor, 1);
-    this.g.fillCircle(x * T, y * T, R * T);
-    if (venda) {
-      this.g.fillStyle(0x111111, 1);
-      this.g.fillRect((x - R) * T, (y - R * 0.45) * T, R * 2 * T, R * 0.5 * T);
+  // Personagem do GPT: corpo, camisa pintada na cor do jogador e, no pegador, a venda por cima.
+  private desenharBoneco(id: string, x: number, y: number, cor: number, venda: boolean) {
+    let b = this.bonecos.get(id);
+    if (!b) {
+      const sprite = (folha: string) => this.add.sprite(0, 0, folha).setScale(ESCALA_BONECO).setDepth(2);
+      b = { corpo: sprite('personagem'), camisa: sprite('personagem-camisa'), venda: sprite('venda') };
+      this.bonecos.set(id, b);
     }
+    const quadro = this.quadroDe(id, x, y);
+    for (const s of [b.corpo, b.camisa, b.venda]) s.setPosition(x * T, y * T).setFrame(quadro).setVisible(true);
+    b.camisa.setTint(cor);
+    b.venda.setVisible(venda);
+  }
+
+  // Direção pela última passada (linhas da folha: baixo, esquerda, direita, cima) e quadro pela distância andada.
+  private quadroDe(id: string, x: number, y: number) {
+    let p = this.poses.get(id);
+    if (!p) this.poses.set(id, (p = { x, y, linha: 0, andado: 0 }));
+    const dx = x - p.x, dy = y - p.y, d = Math.hypot(dx, dy);
+    p.x = x;
+    p.y = y;
+    // Parado também quando a posição suavizada só escorrega entre dois pacotes da rede; o ciclo não recomeça por isso.
+    if (d > 1 || d / this.dt < 0.8) return p.linha * 4 + 1; // quadro 1: pernas juntas
+    p.linha = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 1 : 2) : dy > 0 ? 0 : 3;
+    p.andado += d;
+    return p.linha * 4 + (Math.floor(p.andado / PASSO_ANIMACAO) % 4);
   }
 
   private nome(id: string, texto: string, x: number, y: number, alfa: number) {
@@ -324,11 +355,16 @@ export class CenaJogo extends Phaser.Scene {
       t = this.add.text(0, 0, '', { fontFamily: 'monospace', fontSize: '8px', color: '#ffffff' }).setOrigin(0.5, 1).setDepth(5);
       this.nomes.set(id, t);
     }
-    t.setText(texto).setPosition(x * T, (y - R) * T - 2).setAlpha(alfa).setVisible(true);
+    t.setText(texto).setPosition(x * T, (y - 0.45) * T).setAlpha(alfa).setVisible(true); // acima da cabeça do boneco
   }
 
   private esconderNomesFora(comNome: Set<string>) {
     for (const [id, t] of this.nomes) if (!comNome.has(id)) t.setVisible(false);
+  }
+
+  private esconderBonecosFora(comBoneco: Set<string>) {
+    for (const [id, b] of this.bonecos)
+      if (!comBoneco.has(id)) for (const s of [b.corpo, b.camisa, b.venda]) s.setVisible(false);
   }
 
   private desenharEco(e: EcoVivo) {
