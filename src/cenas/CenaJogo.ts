@@ -7,6 +7,7 @@ import { PLANTA } from '../logica/planta.ts';
 import { criarMapa, moverComColisao, type Mapa } from '../logica/mapa.ts';
 import { lancarEco, type Eco } from '../logica/eco.ts';
 import { celulaVisivel, jogadorVisivel } from '../logica/visao.ts';
+import { tocar, type Som } from '../som.ts';
 import type { Visao, Evento } from '../logica/partida.ts';
 import type { Conexao } from '../rede/sala.ts';
 import type { MsgServidor, InfoLobby } from '../rede/mensagens.ts';
@@ -99,7 +100,13 @@ export class CenaJogo extends Phaser.Scene {
     switch (msg.t) {
       case 'lobby': this.lobby = msg; break;
       case 'estado': this.receberEstado(msg); break;
-      case 'eco': if (this.visao?.eu.papel === 'pegador') this.adicionarEco(msg); break;
+      case 'eco':
+        if (this.visao?.eu.papel === 'pegador') {
+          this.adicionarEco(msg);
+          this.ouvir(msg.palma ? 'palma' : 'passo', msg.ox, msg.oy, msg.palma ? 1 : msg.alcance / CONFIG.passoCorrida.alcance);
+        }
+        break;
+      case 'som': this.ouvir(msg.tipo, msg.x, msg.y, 1); break; // só chega ao fugitivo, e só se estiver perto
       case 'pego': this.avisar(msg.id === this.lobby?.voce ? TEXTOS.vocePego : TEXTOS.foiPego(this.nomeDe(msg.id)), 2.5); break;
       case 'fim': this.aviso.ate = 0; break; // o placar (HTML) mostra o resultado
     }
@@ -180,23 +187,27 @@ export class CenaJogo extends Phaser.Scene {
     this.eu.x = m.x;
     this.eu.y = m.y;
     this.mudou ||= andou > 0;
-    if (pegador) {
-      // Os passos do pegador não acendem nada; só a batida na parede dá um retorno.
-      if ((m.bateuX || m.bateuY) && this.agora - this.ultimaBatida > CONFIG.batidaIntervalo) {
-        this.ultimaBatida = this.agora;
-        this.batidas.push(m.bateuX
-          ? { x: m.x + Math.sign(ix) * R, y: m.y, vertical: true, criado: this.agora }
-          : { x: m.x, y: m.y + Math.sign(iy) * R, vertical: false, criado: this.agora });
-      }
-      return;
+    // Os passos do pegador não acendem nada; só a batida na parede dá um retorno.
+    if (pegador && (m.bateuX || m.bateuY) && this.agora - this.ultimaBatida > CONFIG.batidaIntervalo) {
+      this.ultimaBatida = this.agora;
+      this.batidas.push(m.bateuX
+        ? { x: m.x + Math.sign(ix) * R, y: m.y, vertical: true, criado: this.agora }
+        : { x: m.x, y: m.y + Math.sign(iy) * R, vertical: false, criado: this.agora });
     }
-    // O anel do próprio passo é só visual; o eco de verdade quem gera é o dono da sala.
+    // Próprio passo: som baixo para os dois papéis e, no fugitivo, um anel. O eco de verdade quem gera é o dono da sala.
     const p = this.devagar ? CONFIG.passoDevagar : CONFIG.passoCorrida;
     this.andado += andou;
     if (this.andado >= p.distancia) {
       this.andado = 0;
-      this.aneis.push({ x: m.x, y: m.y, raio: p.alcance / 4, criado: this.agora });
+      tocar('passo', CONFIG.volumeProprioPasso * (this.devagar ? 0.4 : 1), 0);
+      if (!pegador) this.aneis.push({ x: m.x, y: m.y, raio: p.alcance / 4, criado: this.agora });
     }
+  }
+
+  // Som posicional: mais baixo com a distância e do lado de onde veio.
+  private ouvir(som: Som, x: number, y: number, forca: number) {
+    const k = 1 - Math.hypot(x - this.eu.x, y - this.eu.y) / CONFIG.alcanceAudicao;
+    if (k > 0) tocar(som, forca * k * k, Phaser.Math.Clamp((x - this.eu.x) / 8, -1, 1));
   }
 
   private adicionarEco(e: EventoEco) {

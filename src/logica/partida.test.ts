@@ -227,3 +227,21 @@ test('cor no lobby: só da paleta e sem repetir; chat só fora da rodada', () =>
   p.falar('b', 'gg');
   assert.ok(p.tirarEventos().some((e) => e.t === 'chat' && e.texto === 'gg'));
 });
+
+test('som: passo e palma do pegador chegam só aos fugitivos perto o bastante para ouvir', () => {
+  const { p, peg, fugs } = partidaCom3();
+  p.atualizar(CONFIG.congelamentoInicial + 0.1);
+  p.tirarEventos();
+  const eventos = andar(p, peg.id, 1, 0, CONFIG.velPegador, 1);
+  assert.equal(eventos.some((e) => e.t === 'eco'), false); // o passo do pegador não acende nada
+  const passos = eventos.filter((e) => e.t === 'som');
+  assert.ok(passos.length >= 3 && passos.every((e) => e.t === 'som' && e.tipo === 'passo'));
+  p.palma(peg.id);
+  const palma = p.tirarEventos().find((e) => e.t === 'som');
+  assert.ok(palma && palma.t === 'som' && palma.tipo === 'palma');
+  Object.assign(fugs[0], { x: peg.x + 3, y: peg.y });
+  Object.assign(fugs[1], { x: peg.x + CONFIG.alcanceAudicao + 1, y: peg.y });
+  assert.equal(p.recebe(fugs[0].id, palma), true);
+  assert.equal(p.recebe(fugs[1].id, palma), false); // longe demais
+  assert.equal(p.recebe(peg.id, palma), false); // o pegador ouve pelo eco
+});

@@ -33,6 +33,8 @@ export const CONFIG = {
   maxRodadas: 10,
   pontosSobreviver: 150, // para cada fugitivo vivo quando o tempo acaba
   pontosCaptura: 50, // para quem pegou
+  alcanceAudicao: 14, // blocos até onde um passo ou palma ainda se ouve (o volume cai com a distância)
+  volumeProprioPasso: 0.25, // o próprio passo soa baixo, só como retorno
   alcanceVisao: 12, // blocos que o fugitivo enxerga (a tela mostra uns 10 para cada lado)
   tempoReconexao: 30, // segundos que quem caiu no meio da partida tem para voltar com o mesmo papel e pontos
 

@@ -22,7 +22,8 @@ export type Evento =
   | { t: 'eco'; origem: string; ox: number; oy: number; cor: number; alcance: number; raios: number; palma: boolean; tocados: (ToqueJogador & { cor: number })[] }
   | { t: 'pego'; id: string; por: string }
   | { t: 'fim'; vencedor: 'pegadores' | 'fugitivos'; rodada: number; total: number; final: boolean; placar: Placar }
-  | { t: 'chat'; nome: string; cor: number; texto: string };
+  | { t: 'chat'; nome: string; cor: number; texto: string }
+  | { t: 'som'; tipo: 'passo' | 'palma'; x: number; y: number }; // barulho do pegador, para os fugitivos ouvirem
 
 export type Placar = { id: string; nome: string; cor: number; pontos: number }[];
 
@@ -181,6 +182,7 @@ export class Partida {
     if (!j || this.fase !== 'jogando' || j.papel !== 'pegador' || j.congeladoAte > this.tempo || j.proximaPalma > this.tempo) return;
     j.proximaPalma = this.tempo + CONFIG.palma.recarga;
     this.emitirEco(j, CONFIG.palma.alcance, CONFIG.palma.raios, true);
+    this.eventos.push({ t: 'som', tipo: 'palma', x: j.x, y: j.y });
   }
 
   // Só no treino: troca o próprio papel para testar as duas visões.
@@ -236,8 +238,12 @@ export class Partida {
   }
 
   // Anti-trapaça: o eco leva a posição de quem fez barulho; só o pegador, que "vê" pelo som, recebe.
+  // O barulho do pegador vai só para os fugitivos perto o bastante para ouvir.
   recebe(id: string, e: Evento) {
-    return e.t !== 'eco' || this.jogadores.get(id)?.papel === 'pegador';
+    const j = this.jogadores.get(id);
+    if (e.t === 'eco') return j?.papel === 'pegador';
+    if (e.t === 'som') return j?.papel === 'fugitivo' && Math.hypot(e.x - j.x, e.y - j.y) <= CONFIG.alcanceAudicao;
+    return true;
   }
 
   tirarEventos(): Evento[] {
@@ -277,6 +283,7 @@ export class Partida {
     j.andado = 0;
     j.inicioPasso = this.tempo;
     if (j.papel === 'fugitivo') this.emitirEco(j, p.alcance, p.raios, false);
+    else if (j.papel === 'pegador') this.eventos.push({ t: 'som', tipo: 'passo', x: j.x, y: j.y }); // não acende nada, só se ouve
   }
 
   private emitirEco(origem: Jogador, alcance: number, raios: number, palma: boolean) {
