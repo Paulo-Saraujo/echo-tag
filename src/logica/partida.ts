@@ -13,6 +13,7 @@ export interface Jogador {
   congeladoAte: number; proximaPalma: number;
   andado: number; inicioPasso: number; credito: number; ultimoMov: number;
   teleporte: number; corrigir: boolean; // corrigir = o cliente precisa pular para a posição do dono da sala
+  voltaAte: number; // caiu e tem até este instante para voltar; 0 = conectado
   botDir: { x: number; y: number; devagar: boolean; troca: number };
 }
 
@@ -62,7 +63,7 @@ export class Partida {
       id, nome, bot, cor: CONFIG.cores.find((c) => !usadas.has(c))!,
       papel: this.fase === 'lobby' ? 'fugitivo' : 'espectador', x: p.x, y: p.y, pontos: 0,
       congeladoAte: 0, proximaPalma: 0, andado: 0, inicioPasso: this.tempo, credito: 0, ultimoMov: this.tempo,
-      teleporte: 0, corrigir: true, botDir: { x: 0, y: 0, devagar: false, troca: 0 },
+      teleporte: 0, corrigir: true, voltaAte: 0, botDir: { x: 0, y: 0, devagar: false, troca: 0 },
     };
     this.jogadores.set(id, j);
     return j;
@@ -72,6 +73,21 @@ export class Partida {
     this.jogadores.delete(id);
     this.jaComecouPegando.delete(id);
     if (this.fase === 'jogando') this.garantirPegador();
+  }
+
+  // Quem cai no meio da partida fica parado no mapa, guardando papel e pontos, até voltar ou acabar o prazo.
+  desconectar(id: string) {
+    const j = this.jogadores.get(id);
+    if (!j) return;
+    if (this.fase === 'lobby') this.sair(id);
+    else j.voltaAte = this.tempo + CONFIG.tempoReconexao;
+  }
+
+  reconectar(id: string) {
+    const j = this.jogadores.get(id);
+    if (!j) return;
+    j.voltaAte = 0;
+    j.corrigir = true; // o cliente novo começa sem saber onde está
   }
 
   definirRodadas(n: number) {
@@ -92,10 +108,12 @@ export class Partida {
     const todos = this.embaralhar([...this.jogadores.values()]);
     const nPegadores = this.treino ? 0 : todos.length >= CONFIG.segundoPegadorCom ? 2 : 1;
     // Pegador inicial sorteado sem repetir, até todo mundo ter começado pegando uma vez.
-    let candidatos = todos.filter((j) => !j.bot && !this.jaComecouPegando.has(j.id));
+    // Bots e quem está desconectado não começam pegando.
+    const podem = todos.filter((j) => !j.bot && !j.voltaAte);
+    let candidatos = podem.filter((j) => !this.jaComecouPegando.has(j.id));
     if (candidatos.length < nPegadores) {
       this.jaComecouPegando.clear();
-      candidatos = todos.filter((j) => !j.bot);
+      candidatos = podem;
     }
     const pegadores = new Set(candidatos.slice(0, nPegadores).map((j) => j.id));
     const nascP = this.mapa.pontos('P');
@@ -156,6 +174,7 @@ export class Partida {
 
   atualizar(dt: number) {
     this.tempo += dt;
+    for (const j of this.jogadores.values()) if (j.voltaAte && this.tempo >= j.voltaAte) this.sair(j.id);
     if (this.fase === 'fim' && this.tempo >= this.fimTela) {
       // Próxima rodada, a não ser que a partida tenha acabado ou tenha saído gente demais.
       if (this.rodada < this.totalRodadas && this.jogadores.size >= CONFIG.minJogadores) this.iniciarRodada();
@@ -306,6 +325,7 @@ export class Partida {
   private voltarAoLobby() {
     this.fase = 'lobby';
     for (const j of this.jogadores.values()) {
+      if (j.voltaAte) this.sair(j.id); // no lobby não há o que guardar
       j.papel = 'fugitivo';
       j.congeladoAte = 0;
     }

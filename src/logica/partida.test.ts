@@ -155,3 +155,39 @@ test('número de rodadas: limitado e só muda no lobby; sem gente suficiente vol
   p.atualizar(CONFIG.telaFinal);
   assert.equal(p.fase, 'lobby');
 });
+
+test('reconexão: quem cai no meio da partida guarda papel e pontos até o prazo acabar', () => {
+  const { p, fugs } = partidaCom3(2);
+  const f = fugs[0];
+  f.pontos = 99;
+  p.desconectar(f.id);
+  p.atualizar(CONFIG.tempoReconexao - 1);
+  p.reconectar(f.id);
+  p.atualizar(5);
+  assert.equal(p.jogadores.get(f.id)?.papel, 'fugitivo');
+  assert.equal(f.pontos, 99);
+  assert.equal(p.visaoDe(f.id)?.eu.corrigir, true); // o cliente novo pula para a posição certa
+  p.desconectar(f.id);
+  p.atualizar(CONFIG.tempoReconexao + 0.1);
+  assert.equal(p.jogadores.has(f.id), false);
+});
+
+test('reconexão: no lobby sai na hora; desconectado não começa pegando e não volta ao lobby', () => {
+  const p = new Partida(mapa, false, () => 0.5);
+  p.entrar('d', 'Davi');
+  p.desconectar('d');
+  assert.equal(p.jogadores.has('d'), false);
+  const { p: q, peg, fugs } = partidaCom3(2);
+  for (const f of fugs) q.desconectar(f.id);
+  q.fimRodada = q.tempo + 1;
+  q.atualizar(1.1);
+  q.atualizar(CONFIG.telaFim);
+  assert.equal(q.rodada, 2);
+  assert.equal(peg.papel, 'pegador'); // único conectado, mesmo já tendo começado pegando
+  assert.ok(fugs.every((f) => f.papel === 'fugitivo'));
+  q.fimRodada = q.tempo + 0.1;
+  q.atualizar(0.2);
+  q.atualizar(CONFIG.telaFinal);
+  assert.equal(q.fase, 'lobby');
+  assert.deepEqual([...q.jogadores.keys()], [peg.id]);
+});

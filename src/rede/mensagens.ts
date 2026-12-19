@@ -2,7 +2,8 @@
 import type { Visao, Evento, Fase } from '../logica/partida.ts';
 
 export type MsgCliente =
-  | { t: 'entrar'; nome: string }
+  | { t: 'entrar'; nome: string; chave: string } // chave: segredo da aba, para reconectar no mesmo jogador
+  | { t: 'sair' } // saiu de propósito: não espera o prazo de reconexão
   | { t: 'pos'; x: number; y: number; devagar: boolean; tp: number }
   | { t: 'palma' }
   | { t: 'trocarPapel' }
@@ -32,14 +33,16 @@ export function validarMsgCliente(d: unknown): MsgCliente | null {
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   switch (m.t) {
     case 'entrar':
-      return typeof m.nome === 'string' ? { t: 'entrar', nome: m.nome.trim().slice(0, TAMANHO_NOME) } : null;
+      return typeof m.nome === 'string' && typeof m.chave === 'string' && m.chave.length >= 16 && m.chave.length <= 64
+        ? { t: 'entrar', nome: m.nome.trim().slice(0, TAMANHO_NOME), chave: m.chave }
+        : null;
     case 'pos':
       return num(m.x) && num(m.y) && num(m.tp) && typeof m.devagar === 'boolean'
         ? { t: 'pos', x: m.x as number, y: m.y as number, devagar: m.devagar, tp: m.tp as number }
         : null;
     case 'rodadas':
       return num(m.n) ? { t: 'rodadas', n: m.n as number } : null;
-    case 'palma': case 'trocarPapel': case 'iniciar': case 'bot':
+    case 'palma': case 'trocarPapel': case 'iniciar': case 'bot': case 'sair':
       return { t: m.t };
     default:
       return null;

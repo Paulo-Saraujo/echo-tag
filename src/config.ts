@@ -33,6 +33,7 @@ export const CONFIG = {
   maxRodadas: 10,
   pontosSobreviver: 150, // para cada fugitivo vivo quando o tempo acaba
   pontosCaptura: 50, // para quem pegou
+  tempoReconexao: 30, // segundos que quem caiu no meio da partida tem para voltar com o mesmo papel e pontos
 
   // Rede
   tickRede: 0.05, // o dono da sala manda o estado 20 vezes por segundo

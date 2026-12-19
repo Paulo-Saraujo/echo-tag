@@ -50,7 +50,8 @@ function abrirPeer(): Promise<{ peer: Peer; codigo: string }> {
 export async function criarSala(nome: string, treino: boolean): Promise<Conexao> {
   const partida = new Partida(criarMapa(PLANTA), treino);
   if (import.meta.env.DEV) Object.assign(window, { partida }); // para inspecionar e adiantar o tempo durante testes
-  const remotos = new Map<string, DataConnection>();
+  const remotos = new Map<string, DataConnection>(); // id do jogador -> conexão atual dele
+  const chaves = new Map<string, string>(); // chave secreta de cada aba -> id do jogador (nunca é repassada)
   let peer: Peer | null = null;
   let codigo = '';
   if (!treino) ({ peer, codigo } = await abrirPeer());
@@ -79,7 +80,12 @@ export async function criarSala(nome: string, treino: boolean): Promise<Conexao>
       case 'iniciar': if (id === DONO && partida.iniciar()) avisarLobby(); break;
       case 'bot': if (id === DONO && partida.fase === 'lobby' && adicionarBot()) avisarLobby(); break;
       case 'rodadas': if (id === DONO) { partida.definirRodadas(msg.n); avisarLobby(); } break;
+      case 'sair': if (id !== DONO) { remotos.delete(id); partida.sair(id); avisarLobby(); } break;
     }
+  };
+  const recusar = (conn: DataConnection, motivo: string) => {
+    conn.send({ t: 'recusado', motivo });
+    setTimeout(() => conn.close(), 500); // dá tempo da mensagem chegar
   };
 
   partida.entrar(DONO, nome);
@@ -89,22 +95,32 @@ export async function criarSala(nome: string, treino: boolean): Promise<Conexao>
   }
 
   peer?.on('connection', (conn) => {
+    let id = ''; // jogador desta conexão, definido no 'entrar'
     conn.on('data', (d) => {
       const msg = validarMsgCliente(d);
       if (!msg) return;
-      if (remotos.has(conn.peer)) return tratar(conn.peer, msg);
+      if (id) return void (remotos.get(id) === conn && tratar(id, msg)); // conexão substituída: ignora
       if (msg.t !== 'entrar') return;
-      if (!partida.entrar(conn.peer, msg.nome || 'Jogador')) {
-        conn.send({ t: 'recusado', motivo: 'cheia' });
-        setTimeout(() => conn.close(), 500);
-        return;
+      const antigo = chaves.get(msg.chave);
+      if (antigo && partida.jogadores.has(antigo)) {
+        // A mesma aba voltando: assume o jogador de antes, com papel e pontos.
+        const velha = remotos.get(antigo);
+        if (velha) recusar(velha, 'outraAba'); // a mesma chave aberta em duas abas fica só na mais nova
+        id = antigo;
+        partida.reconectar(id);
+      } else if (partida.entrar(conn.peer, msg.nome || 'Jogador')) {
+        id = conn.peer;
+        chaves.set(msg.chave, id);
+      } else {
+        return recusar(conn, 'cheia');
       }
-      remotos.set(conn.peer, conn);
+      remotos.set(id, conn);
       avisarLobby();
     });
     conn.on('close', () => {
-      if (!remotos.delete(conn.peer)) return;
-      partida.sair(conn.peer);
+      if (!id || remotos.get(id) !== conn) return;
+      remotos.delete(id);
+      partida.desconectar(id);
       avisarLobby();
     });
   });
@@ -135,25 +151,34 @@ export async function criarSala(nome: string, treino: boolean): Promise<Conexao>
 }
 
 export function entrarSala(codigo: string, nome: string): Promise<Conexao> {
+  // Segredo desta aba (sobrevive a recarregar a página): é por ele que o dono reconhece quem voltou.
+  const chave = sessionStorage.getItem('chave') ?? crypto.randomUUID();
+  sessionStorage.setItem('chave', chave);
   return new Promise((ok, falha) => {
     const peer = new Peer();
+    let conn: DataConnection | null = null;
     let aberta = false;
     let saindo = false;
     let ultimaMsg = Date.now();
     let vigia = 0;
+    const fechar = (espera = 0) => {
+      saindo = true;
+      clearInterval(vigia);
+      setTimeout(() => peer.destroy(), espera);
+    };
     const con: Conexao = {
       enviar: () => {},
       aoReceber: () => {},
       aoCair: () => {},
       sair: () => {
-        saindo = true;
-        clearInterval(vigia);
-        peer.destroy();
+        if (saindo) return;
+        if (conn?.open) conn.send({ t: 'sair' });
+        fechar(300); // dá tempo do 'sair' chegar antes de fechar
       },
     };
     const cair = (motivo: string) => {
       if (saindo) return;
-      con.sair();
+      fechar(); // sem mandar 'sair': o dono guarda o lugar para a reconexão
       con.aoCair(motivo);
     };
     const desistir = (motivo: string) => {
@@ -164,20 +189,21 @@ export function entrarSala(codigo: string, nome: string): Promise<Conexao> {
     };
     peer.on('error', (e) => (aberta ? cair(e.type) : desistir(e.type)));
     peer.on('open', () => {
-      const conn = peer.connect(PREFIXO + codigo.trim().toUpperCase(), { reliable: true, serialization: 'json' });
-      conn.on('open', () => {
+      const c = peer.connect(PREFIXO + codigo.trim().toUpperCase(), { reliable: true, serialization: 'json' });
+      conn = c;
+      c.on('open', () => {
         aberta = true;
-        con.enviar = (m) => conn.send(m);
-        conn.send({ t: 'entrar', nome });
+        con.enviar = (m) => c.send(m);
+        c.send({ t: 'entrar', nome, chave });
         // Fechar a aba nem sempre avisa na hora; o dono manda estado 20x por segundo, então silêncio = caiu.
         vigia = window.setInterval(() => Date.now() - ultimaMsg > 5000 && cair('silencio'), 1000);
         ok(con);
       });
-      conn.on('data', (d) => {
+      c.on('data', (d) => {
         ultimaMsg = Date.now();
-        con.aoReceber(d as MsgServidor);
+        if (!saindo) con.aoReceber(d as MsgServidor); // nada chega depois de cair ou sair
       });
-      conn.on('close', () => cair('fechou'));
+      c.on('close', () => cair('fechou'));
     });
     setTimeout(() => desistir('timeout'), 15000);
   });

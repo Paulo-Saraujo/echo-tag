@@ -24,7 +24,7 @@ export function iniciarUI(cena: CenaJogo) {
   const raiz = document.getElementById('ui')!;
   let con: Conexao | null = null;
   let lobby: InfoLobby | null = null;
-  let tela: 'menu' | 'lobby' | 'placar' | null = null;
+  let tela: 'menu' | 'lobby' | 'placar' | 'reconectando' | null = null;
 
   const mostrar = (qual: typeof tela, ...filhos: (Node | string)[]) => {
     tela = qual;
@@ -53,7 +53,7 @@ export function iniciarUI(cena: CenaJogo) {
       if (msg.t === 'lobby') {
         lobby = msg;
         if (msg.fase === 'lobby') telaLobby();
-        else if (tela === 'menu') esconder(); // entrou com a partida em andamento: assiste
+        else if (tela === 'menu' || tela === 'reconectando') esconder(); // partida em andamento: joga ou assiste
       } else if (msg.t === 'fim') {
         telaPlacar(msg);
       } else if (msg.t === 'estado' && msg.fase === 'jogando' && tela) {
@@ -61,14 +61,42 @@ export function iniciarUI(cena: CenaJogo) {
       }
       cena.receber(msg);
     };
-    c.aoCair = (motivo) => sair(mensagemErro(motivo));
+    c.aoCair = (motivo) => (lobby ? reconectar(lobby.codigo) : sair(mensagemErro(motivo)));
+  }
+
+  // Caiu no meio da sala: tenta voltar sozinho enquanto o dono guarda o lugar.
+  function reconectar(codigo: string) {
+    con = null;
+    cena.desconectar();
+    mostrar(
+      'reconectando',
+      el('h2', { textContent: TEXTOS.conexaoPerdida }),
+      el('p', { className: 'status', textContent: TEXTOS.reconectando }),
+      el('button', { textContent: TEXTOS.sair, className: 'secundario', onclick: () => sair() }),
+    );
+    const limite = Date.now() + CONFIG.tempoReconexao * 1000;
+    const tentar = async () => {
+      try {
+        const c = await entrarSala(codigo, localStorage.getItem('nome') ?? TEXTOS.nomePadrao);
+        if (tela === 'reconectando') ligar(c);
+        else c.sair(); // desistiu enquanto conectava
+      } catch (e) {
+        if (tela !== 'reconectando') return;
+        const motivo = e instanceof Error ? e.message : '';
+        if (motivo === 'peer-unavailable') sair(mensagemErro('fechou')); // a sala não existe mais
+        else if (Date.now() < limite) setTimeout(tentar, 2000);
+        else sair(mensagemErro(motivo));
+      }
+    };
+    tentar();
   }
 
   function telaMenu(erro = '') {
     lobby = null;
     const nome = el('input', { maxLength: TAMANHO_NOME, placeholder: TEXTOS.seuNome, value: localStorage.getItem('nome') ?? '' });
     nome.setAttribute('aria-label', TEXTOS.seuNome);
-    const codigo = el('input', { maxLength: 5, placeholder: TEXTOS.codigoSala, className: 'codigo' });
+    // Última sala desta aba já preenchida: quem recarregou a página no meio da partida volta com um clique.
+    const codigo = el('input', { maxLength: 5, placeholder: TEXTOS.codigoSala, className: 'codigo', value: sessionStorage.getItem('sala') ?? '' });
     codigo.setAttribute('aria-label', TEXTOS.codigoSala);
     const status = el('p', { className: 'status erro', textContent: erro });
     const botoes: HTMLButtonElement[] = [];
@@ -94,7 +122,11 @@ export function iniciarUI(cena: CenaJogo) {
       botoes.push(b);
       return b;
     };
-    const entrar = () => codigo.value.trim().length === 5 && conectar(TEXTOS.conectando, () => entrarSala(codigo.value, lerNome()));
+    const entrar = () => {
+      if (codigo.value.trim().length !== 5) return;
+      sessionStorage.setItem('sala', codigo.value.trim());
+      conectar(TEXTOS.conectando, () => entrarSala(codigo.value, lerNome()));
+    };
     codigo.onkeydown = (e) => e.key === 'Enter' && entrar();
     mostrar(
       'menu',
