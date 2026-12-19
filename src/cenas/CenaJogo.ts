@@ -6,6 +6,7 @@ import { TEXTOS } from '../textos.ts';
 import { PLANTA } from '../logica/planta.ts';
 import { criarMapa, moverComColisao, type Mapa } from '../logica/mapa.ts';
 import { lancarEco, type Eco } from '../logica/eco.ts';
+import { celulaVisivel, jogadorVisivel } from '../logica/visao.ts';
 import type { Visao, Evento } from '../logica/partida.ts';
 import type { Conexao } from '../rede/sala.ts';
 import type { MsgServidor, InfoLobby } from '../rede/mensagens.ts';
@@ -244,6 +245,7 @@ export class CenaJogo extends Phaser.Scene {
         else g.lineBetween(b.x * T - h, b.y * T, b.x * T + h, b.y * T);
       }
     } else {
+      if (v.eu.papel === 'fugitivo') this.desenharNevoa();
       for (const a of this.aneis) {
         const k = (this.agora - a.criado) / 0.5;
         g.lineStyle(1, 0xffffff, 0.6 * (1 - k));
@@ -251,9 +253,11 @@ export class CenaJogo extends Phaser.Scene {
       }
     }
 
-    // Outros jogadores: para o pegador, só os aliados (contorno fraco); para o fugitivo, todos.
+    // Outros jogadores: para o pegador, só os aliados (contorno fraco); para o fugitivo, quem está na linha de visão.
     for (const o of v.outros) {
       const e = this.exibidos.get(o.id)!;
+      // O dono já filtra; a checagem aqui usa a posição atual, que anda na frente da do dono.
+      if (v.eu.papel === 'fugitivo' && !jogadorVisivel(this.mapa, this.eu.x, this.eu.y, e.x, e.y)) continue;
       if (pegador) {
         g.lineStyle(1, o.cor, 0.5);
         g.strokeCircle(e.x * T, e.y * T, R * T);
@@ -282,6 +286,15 @@ export class CenaJogo extends Phaser.Scene {
       .filter(Boolean).join(' | ');
     const ajuda = v.eu.papel === 'espectador' ? '' : (pegador ? TEXTOS.ajudaPegador : TEXTOS.ajudaFugitivo) + (this.lobby?.treino ? TEXTOS.ajudaTreino : '');
     this.hud.setText(`${linha1}\n${ajuda}`);
+  }
+
+  // Linha de visão: escurece os blocos da tela que o fugitivo não enxerga (o mapa ainda aparece de leve).
+  private desenharNevoa() {
+    const c = this.cameras.main.worldView;
+    this.g.fillStyle(0x000000, 0.75);
+    for (let ty = Math.floor(c.y / T); ty < Math.ceil(c.bottom / T); ty++)
+      for (let tx = Math.floor(c.x / T); tx < Math.ceil(c.right / T); tx++)
+        if (!celulaVisivel(this.mapa, this.eu.x, this.eu.y, tx, ty)) this.g.fillRect(tx * T, ty * T, T, T);
   }
 
   // Placeholder até o sprite do GPT chegar: círculo na cor do jogador; pegador ganha uma faixa escura (a venda).

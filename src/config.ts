@@ -33,6 +33,7 @@ export const CONFIG = {
   maxRodadas: 10,
   pontosSobreviver: 150, // para cada fugitivo vivo quando o tempo acaba
   pontosCaptura: 50, // para quem pegou
+  alcanceVisao: 12, // blocos que o fugitivo enxerga (a tela mostra uns 10 para cada lado)
   tempoReconexao: 30, // segundos que quem caiu no meio da partida tem para voltar com o mesmo papel e pontos
 
   // Rede

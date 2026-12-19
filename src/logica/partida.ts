@@ -3,6 +3,7 @@
 import { CONFIG } from '../config.ts';
 import { moverComColisao, type Mapa } from './mapa.ts';
 import { lancarEco, jogadoresTocados, type ToqueJogador } from './eco.ts';
+import { jogadorVisivel } from './visao.ts';
 
 export type Papel = 'fugitivo' | 'pegador' | 'espectador';
 export type Fase = 'lobby' | 'jogando' | 'fim';
@@ -191,9 +192,12 @@ export class Partida {
   visaoDe(id: string): Visao | null {
     const eu = this.jogadores.get(id);
     if (!eu) return null;
-    // Anti-trapaça: o pegador recebe só os outros pegadores. Fugitivos ele só "vê" pelos eventos de eco.
+    // Anti-trapaça: o pegador recebe só os outros pegadores (fugitivos ele só "vê" pelos eventos de eco);
+    // o fugitivo recebe só quem está na linha de visão; o espectador recebe todos.
+    const ve = (o: Jogador) =>
+      eu.papel === 'pegador' ? o.papel === 'pegador' : eu.papel === 'espectador' || jogadorVisivel(this.mapa, eu.x, eu.y, o.x, o.y);
     const outros = [...this.jogadores.values()]
-      .filter((o) => o.id !== id && (eu.papel !== 'pegador' || o.papel === 'pegador'))
+      .filter((o) => o.id !== id && ve(o))
       .map(({ id, nome, cor, papel, x, y }) => ({ id, nome, cor, papel, x, y }));
     const visao: Visao = {
       t: 'estado',
@@ -212,6 +216,11 @@ export class Partida {
     };
     eu.corrigir = false;
     return visao;
+  }
+
+  // Anti-trapaça: o eco leva a posição de quem fez barulho; só o pegador, que "vê" pelo som, recebe.
+  recebe(id: string, e: Evento) {
+    return e.t !== 'eco' || this.jogadores.get(id)?.papel === 'pegador';
   }
 
   tirarEventos(): Evento[] {

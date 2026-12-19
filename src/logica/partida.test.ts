@@ -44,7 +44,8 @@ test('precisa de 3 jogadores; começa com 1 pegador congelado no nascimento de p
 test('anti-trapaça: o pegador não recebe a posição dos fugitivos', () => {
   const { p, peg, fugs } = partidaCom3();
   assert.deepEqual(p.visaoDe(peg.id)!.outros, []);
-  assert.equal(p.visaoDe(fugs[0].id)!.outros.length, 2);
+  Object.assign(fugs[0], { x: peg.x + 2, y: peg.y }); // o fugitivo vê o pegador que está na mesma sala
+  assert.deepEqual(p.visaoDe(fugs[0].id)!.outros.map((o) => o.id), [peg.id]);
 });
 
 test('velocidade é limitada e paredes não são atravessadas', () => {
@@ -190,4 +191,16 @@ test('reconexão: no lobby sai na hora; desconectado não começa pegando e não
   q.atualizar(CONFIG.telaFinal);
   assert.equal(q.fase, 'lobby');
   assert.deepEqual([...q.jogadores.keys()], [peg.id]);
+});
+
+test('anti-trapaça do fugitivo: recebe só quem está na linha de visão, e nenhum eco', () => {
+  const { p, peg, fugs } = partidaCom3();
+  Object.assign(fugs[0], { x: 7.5, y: 7.5 });
+  Object.assign(fugs[1], { x: 3.5, y: 7.5 }); // mesmo quarto
+  Object.assign(peg, { x: 20.5, y: 7.5 }); // atrás da parede
+  assert.deepEqual(p.visaoDe(fugs[0].id)?.outros.map((o) => o.id), [fugs[1].id]);
+  const eco: Evento = { t: 'eco', origem: fugs[1].id, ox: 3.5, oy: 7.5, cor: 0, alcance: 7, raios: 48, palma: false, tocados: [] };
+  assert.equal(p.recebe(fugs[0].id, eco), false);
+  assert.equal(p.recebe(peg.id, eco), true);
+  assert.equal(p.recebe(fugs[0].id, { t: 'pego', id: fugs[1].id, por: peg.id }), true);
 });

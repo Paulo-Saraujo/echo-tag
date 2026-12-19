@@ -137,7 +137,7 @@ export async function criarSala(nome: string, treino: boolean): Promise<Conexao>
       if (j.bot) continue;
       const visao = partida.visaoDe(j.id);
       if (visao) enviarPara(j.id, visao);
-      for (const e of eventos) enviarPara(j.id, e);
+      for (const e of eventos) if (partida.recebe(j.id, e)) enviarPara(j.id, e);
     }
   });
 

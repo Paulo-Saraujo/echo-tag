@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { criarMapa, moverComColisao } from './mapa.ts';
 import { lancarEco, jogadoresTocados } from './eco.ts';
 import { PLANTA } from './planta.ts';
+import { celulaVisivel, jogadorVisivel } from './visao.ts';
 
 const sala = criarMapa(['#####', '#...#', '#...#', '#...#', '#####']); // piso de 1 a 4 nos dois eixos
 const perto = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-4, `${a} != ${b}`);
@@ -61,4 +62,17 @@ test('planta: 60x40, fechada, com nascimentos e todos os cômodos alcançáveis'
   }
   const pisos = PLANTA.join('').replace(/[#m]/g, '').length;
   assert.equal(visto.size, pisos);
+});
+
+test('linha de visão: parede tapa, móvel não; a face da parede aparece', () => {
+  const casa = criarMapa(PLANTA);
+  // Quarto A (x 1..14) e quarto B (x 16..26) separados pela parede da coluna 15.
+  assert.equal(jogadorVisivel(casa, 7.5, 7.5, 3.5, 7.5), true); // mesmo quarto
+  assert.equal(jogadorVisivel(casa, 7.5, 7.5, 20.5, 7.5), false); // quarto vizinho, atrás da parede
+  assert.equal(jogadorVisivel(casa, 7.5, 9.5, 14.5, 9.5), true); // por cima dos móveis em x 11..13
+  assert.equal(celulaVisivel(casa, 7.5, 7.5, 15, 7), true); // a parede em si
+  assert.equal(celulaVisivel(casa, 7.5, 7.5, 16, 7), false); // o piso logo depois dela
+  // Pela porta (x 6..7 na linha 13) o quarto A enxerga o corredor; longe demais, não.
+  assert.equal(jogadorVisivel(casa, 6.5, 10.5, 6.5, 15.5), true);
+  assert.equal(jogadorVisivel(casa, 1.5, 15.5, 1.5 + 13, 15.5), false);
 });
