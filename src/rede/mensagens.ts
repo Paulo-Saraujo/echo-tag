@@ -7,7 +7,8 @@ export type MsgCliente =
   | { t: 'palma' }
   | { t: 'trocarPapel' }
   | { t: 'iniciar' }
-  | { t: 'bot' };
+  | { t: 'bot' }
+  | { t: 'rodadas'; n: number };
 
 export interface InfoLobby {
   t: 'lobby';
@@ -16,6 +17,7 @@ export interface InfoLobby {
   voce: string;
   fase: Fase;
   treino: boolean;
+  rodadas: number;
   jogadores: { id: string; nome: string; cor: number; bot: boolean }[];
 }
 
@@ -35,6 +37,8 @@ export function validarMsgCliente(d: unknown): MsgCliente | null {
       return num(m.x) && num(m.y) && num(m.tp) && typeof m.devagar === 'boolean'
         ? { t: 'pos', x: m.x as number, y: m.y as number, devagar: m.devagar, tp: m.tp as number }
         : null;
+    case 'rodadas':
+      return num(m.n) ? { t: 'rodadas', n: m.n as number } : null;
     case 'palma': case 'trocarPapel': case 'iniciar': case 'bot':
       return { t: m.t };
     default:

@@ -23,6 +23,16 @@ export const TEXTOS = {
   minimo: (n: number) => `Precisa de pelo menos ${n} jogadores.`,
   esperandoDono: 'Esperando o dono da sala começar...',
   avisoAba: 'Dono da sala: mantenha esta aba aberta durante a partida.',
+  rodadas: 'Rodadas',
+  menosRodadas: 'Menos rodadas',
+  maisRodadas: 'Mais rodadas',
+  rodadaDe: (r: number, t: number) => `Rodada ${r} de ${t}`,
+  rodadaCurta: (r: number, t: number) => `Rodada ${r}/${t}`,
+  fimPartida: 'Fim da partida',
+  vencedorPartida: (nomes: string[]) => (nomes.length > 1 ? `Empate: ${nomes.join(' e ')}!` : `${nomes[0]} venceu a partida!`),
+  pontos: (n: number) => `${n} pts`,
+  proximaRodada: 'A próxima rodada começa em instantes...',
+  voltandoLobby: 'Voltando ao lobby...',
 
   erros: {
     'peer-unavailable': 'Sala não encontrada. Confira o código.',

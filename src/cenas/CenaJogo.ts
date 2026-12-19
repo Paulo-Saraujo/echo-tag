@@ -100,7 +100,7 @@ export class CenaJogo extends Phaser.Scene {
       case 'estado': this.receberEstado(msg); break;
       case 'eco': if (this.visao?.eu.papel === 'pegador') this.adicionarEco(msg); break;
       case 'pego': this.avisar(msg.id === this.lobby?.voce ? TEXTOS.vocePego : TEXTOS.foiPego(this.nomeDe(msg.id)), 2.5); break;
-      case 'fim': this.avisar(TEXTOS.venceram[msg.vencedor], CONFIG.telaFim); break;
+      case 'fim': this.aviso.ate = 0; break; // o placar (HTML) mostra o resultado
     }
   }
 
@@ -229,7 +229,7 @@ export class CenaJogo extends Phaser.Scene {
     const v = this.visao;
     const comNome = new Set<string>();
     this.textoAviso.setVisible(this.agora < this.aviso.ate).setText(this.aviso.texto);
-    if (!v) {
+    if (!v || v.fase === 'lobby') {
       this.hud.setText('');
       this.esconderNomesFora(comNome);
       return;
@@ -276,7 +276,9 @@ export class CenaJogo extends Phaser.Scene {
     const status = pegador
       ? v.eu.congelado > 0 ? TEXTOS.congelado(v.eu.congelado) : v.eu.palma > 0 ? TEXTOS.palmaRecarga(v.eu.palma) : TEXTOS.palmaPronta
       : '';
-    const linha1 = [papel, v.restante !== null && TEXTOS.tempo(v.restante), !this.lobby?.treino && TEXTOS.restantes(v.fugitivos), status]
+    const treino = this.lobby?.treino;
+    const linha1 = [papel, !treino && TEXTOS.rodadaCurta(v.rodada, v.total), v.restante !== null && TEXTOS.tempo(v.restante),
+      !treino && TEXTOS.restantes(v.fugitivos), status]
       .filter(Boolean).join(' | ');
     const ajuda = v.eu.papel === 'espectador' ? '' : (pegador ? TEXTOS.ajudaPegador : TEXTOS.ajudaFugitivo) + (this.lobby?.treino ? TEXTOS.ajudaTreino : '');
     this.hud.setText(`${linha1}\n${ajuda}`);

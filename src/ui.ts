@@ -2,7 +2,7 @@
 import { CONFIG } from './config.ts';
 import { TEXTOS } from './textos.ts';
 import { criarSala, entrarSala, type Conexao } from './rede/sala.ts';
-import { TAMANHO_NOME, type InfoLobby } from './rede/mensagens.ts';
+import { TAMANHO_NOME, type InfoLobby, type MsgServidor } from './rede/mensagens.ts';
 import type { CenaJogo } from './cenas/CenaJogo.ts';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...filhos: (Node | string)[]) {
@@ -12,20 +12,28 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string,
   return e;
 }
 
-const corCss = (cor: number) => `#${cor.toString(16).padStart(6, '0')}`;
 const mensagemErro = (motivo: string) => TEXTOS.erros[motivo] ?? TEXTOS.erroGenerico;
+
+function bolinha(cor: number) {
+  const b = el('span', { className: 'cor' });
+  b.style.background = `#${cor.toString(16).padStart(6, '0')}`;
+  return b;
+}
 
 export function iniciarUI(cena: CenaJogo) {
   const raiz = document.getElementById('ui')!;
   let con: Conexao | null = null;
   let lobby: InfoLobby | null = null;
+  let tela: 'menu' | 'lobby' | 'placar' | null = null;
 
-  const mostrar = (...filhos: Node[]) => {
+  const mostrar = (qual: typeof tela, ...filhos: (Node | string)[]) => {
+    tela = qual;
     raiz.replaceChildren(el('div', { className: 'painel' }, ...filhos));
     raiz.hidden = false;
     cena.teclado(false);
   };
   const esconder = () => {
+    tela = null;
     raiz.hidden = true;
     cena.teclado(true);
   };
@@ -45,7 +53,10 @@ export function iniciarUI(cena: CenaJogo) {
       if (msg.t === 'lobby') {
         lobby = msg;
         if (msg.fase === 'lobby') telaLobby();
-      } else if (msg.t === 'estado' && msg.fase !== 'lobby' && !raiz.hidden) {
+        else if (tela === 'menu') esconder(); // entrou com a partida em andamento: assiste
+      } else if (msg.t === 'fim') {
+        telaPlacar(msg);
+      } else if (msg.t === 'estado' && msg.fase === 'jogando' && tela) {
         esconder();
       }
       cena.receber(msg);
@@ -59,7 +70,7 @@ export function iniciarUI(cena: CenaJogo) {
     nome.setAttribute('aria-label', TEXTOS.seuNome);
     const codigo = el('input', { maxLength: 5, placeholder: TEXTOS.codigoSala, className: 'codigo' });
     codigo.setAttribute('aria-label', TEXTOS.codigoSala);
-    const status = el('p', { className: 'status', textContent: erro });
+    const status = el('p', { className: 'status erro', textContent: erro });
     const botoes: HTMLButtonElement[] = [];
     const lerNome = () => {
       const n = nome.value.trim() || TEXTOS.nomePadrao;
@@ -68,11 +79,13 @@ export function iniciarUI(cena: CenaJogo) {
     };
     const conectar = async (texto: string, abrir: () => Promise<Conexao>) => {
       status.textContent = texto;
+      status.className = 'status';
       botoes.forEach((b) => (b.disabled = true));
       try {
         ligar(await abrir());
       } catch (e) {
         status.textContent = mensagemErro(e instanceof Error ? e.message : '');
+        status.className = 'status erro';
         botoes.forEach((b) => (b.disabled = false));
       }
     };
@@ -84,6 +97,7 @@ export function iniciarUI(cena: CenaJogo) {
     const entrar = () => codigo.value.trim().length === 5 && conectar(TEXTOS.conectando, () => entrarSala(codigo.value, lerNome()));
     codigo.onkeydown = (e) => e.key === 'Enter' && entrar();
     mostrar(
+      'menu',
       el('h1', { textContent: TEXTOS.titulo }),
       el('p', { className: 'sub', textContent: TEXTOS.subtitulo }),
       nome,
@@ -98,11 +112,21 @@ export function iniciarUI(cena: CenaJogo) {
     const l = lobby!;
     const souDono = l.voce === l.dono;
     const lista = el('ul', {}, ...l.jogadores.map((j) => {
-      const bolinha = el('span', { className: 'cor' });
-      bolinha.style.background = corCss(j.cor);
       const marcas = [j.id === l.dono && TEXTOS.dono, j.bot && TEXTOS.bot, j.id === l.voce && TEXTOS.voce].filter(Boolean).join(', ');
-      return el('li', {}, bolinha, j.nome, marcas ? el('small', { textContent: ` (${marcas})` }) : '');
+      return el('li', {}, bolinha(j.cor), j.nome, marcas ? el('small', { textContent: ` (${marcas})` }) : '');
     }));
+    const botaoRodadas = (texto: string, rotulo: string, n: number) => {
+      const b = el('button', { textContent: texto, className: 'secundario', onclick: () => con?.enviar({ t: 'rodadas', n }) });
+      b.setAttribute('aria-label', rotulo);
+      return b;
+    };
+    const rodadas = souDono
+      ? el('div', { className: 'linha rodadas' },
+          el('span', { textContent: TEXTOS.rodadas }),
+          botaoRodadas('−', TEXTOS.menosRodadas, l.rodadas - 1),
+          el('strong', { textContent: String(l.rodadas) }),
+          botaoRodadas('+', TEXTOS.maisRodadas, l.rodadas + 1))
+      : el('p', { className: 'rodadas', textContent: `${TEXTOS.rodadas}: ${l.rodadas}` });
     const copiar = el('button', { textContent: TEXTOS.copiar, className: 'secundario' });
     copiar.onclick = () => navigator.clipboard.writeText(l.codigo).then(() => (copiar.textContent = TEXTOS.copiado));
     const poucos = l.jogadores.length < CONFIG.minJogadores;
@@ -117,13 +141,30 @@ export function iniciarUI(cena: CenaJogo) {
         ]
       : [el('p', { className: 'status', textContent: TEXTOS.esperandoDono })];
     mostrar(
+      'lobby',
       el('h2', { textContent: TEXTOS.sala }),
       el('p', { className: 'codigo-grande', textContent: l.codigo }),
       copiar,
       el('h3', { textContent: TEXTOS.jogadores(l.jogadores.length, CONFIG.maxJogadores) }),
       lista,
+      rodadas,
       ...acoes,
       el('button', { textContent: TEXTOS.sair, className: 'secundario', onclick: () => sair() }),
+    );
+  }
+
+  function telaPlacar(fim: Extract<MsgServidor, { t: 'fim' }>) {
+    const melhores = fim.placar.filter((l) => l.pontos === fim.placar[0]?.pontos).map((l) => l.nome);
+    const lista = el('ul', { className: 'placar' }, ...fim.placar.map((l, i) =>
+      el('li', { className: l.id === lobby?.voce ? 'eu' : '' },
+        bolinha(l.cor), `${i + 1}. ${l.nome}`, el('span', { className: 'pontos', textContent: TEXTOS.pontos(l.pontos) }))));
+    mostrar(
+      'placar',
+      el('h2', { textContent: fim.final ? TEXTOS.fimPartida : TEXTOS.rodadaDe(fim.rodada, fim.total) }),
+      el('p', { className: 'destaque', textContent: TEXTOS.venceram[fim.vencedor] }),
+      fim.final && melhores.length ? el('p', { className: 'destaque', textContent: TEXTOS.vencedorPartida(melhores) }) : '',
+      lista,
+      el('p', { className: 'status', textContent: fim.final ? TEXTOS.voltandoLobby : TEXTOS.proximaRodada }),
     );
   }
 

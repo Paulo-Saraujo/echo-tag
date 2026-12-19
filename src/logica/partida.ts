@@ -9,7 +9,7 @@ export type Fase = 'lobby' | 'jogando' | 'fim';
 
 export interface Jogador {
   id: string; nome: string; cor: number; bot: boolean;
-  papel: Papel; x: number; y: number;
+  papel: Papel; x: number; y: number; pontos: number;
   congeladoAte: number; proximaPalma: number;
   andado: number; inicioPasso: number; credito: number; ultimoMov: number;
   teleporte: number; corrigir: boolean; // corrigir = o cliente precisa pular para a posição do dono da sala
@@ -19,11 +19,15 @@ export interface Jogador {
 export type Evento =
   | { t: 'eco'; origem: string; ox: number; oy: number; cor: number; alcance: number; raios: number; palma: boolean; tocados: (ToqueJogador & { cor: number })[] }
   | { t: 'pego'; id: string; por: string }
-  | { t: 'fim'; vencedor: 'pegadores' | 'fugitivos' };
+  | { t: 'fim'; vencedor: 'pegadores' | 'fugitivos'; rodada: number; total: number; final: boolean; placar: Placar };
+
+export type Placar = { id: string; nome: string; cor: number; pontos: number }[];
 
 export interface Visao {
   t: 'estado';
   fase: Fase;
+  rodada: number;
+  total: number;
   restante: number | null; // segundos de rodada; null no treino
   fugitivos: number;
   eu: { papel: Papel; x: number; y: number; congelado: number; palma: number; corrigir: boolean; teleporte: number };
@@ -35,6 +39,8 @@ export class Partida {
   tempo = 0;
   fimRodada = 0;
   fimTela = 0;
+  rodada = 0;
+  totalRodadas = CONFIG.rodadasPadrao;
   jogadores = new Map<string, Jogador>();
   eventos: Evento[] = [];
   private jaComecouPegando = new Set<string>();
@@ -54,7 +60,7 @@ export class Partida {
     const p = this.mapa.pontos('f')[this.jogadores.size % 10];
     const j: Jogador = {
       id, nome, bot, cor: CONFIG.cores.find((c) => !usadas.has(c))!,
-      papel: this.fase === 'lobby' ? 'fugitivo' : 'espectador', x: p.x, y: p.y,
+      papel: this.fase === 'lobby' ? 'fugitivo' : 'espectador', x: p.x, y: p.y, pontos: 0,
       congeladoAte: 0, proximaPalma: 0, andado: 0, inicioPasso: this.tempo, credito: 0, ultimoMov: this.tempo,
       teleporte: 0, corrigir: true, botDir: { x: 0, y: 0, devagar: false, troca: 0 },
     };
@@ -68,8 +74,21 @@ export class Partida {
     if (this.fase === 'jogando') this.garantirPegador();
   }
 
+  definirRodadas(n: number) {
+    if (this.fase === 'lobby') this.totalRodadas = Math.max(1, Math.min(CONFIG.maxRodadas, Math.round(n)));
+  }
+
+  // Começa a partida (só do lobby): zera os pontos e abre a primeira rodada.
   iniciar(): boolean {
-    if (this.fase === 'jogando' || (!this.treino && this.jogadores.size < CONFIG.minJogadores)) return false;
+    if (this.fase !== 'lobby' || (!this.treino && this.jogadores.size < CONFIG.minJogadores)) return false;
+    for (const j of this.jogadores.values()) j.pontos = 0;
+    this.rodada = 0;
+    this.iniciarRodada();
+    return true;
+  }
+
+  private iniciarRodada() {
+    this.rodada++;
     const todos = this.embaralhar([...this.jogadores.values()]);
     const nPegadores = this.treino ? 0 : todos.length >= CONFIG.segundoPegadorCom ? 2 : 1;
     // Pegador inicial sorteado sem repetir, até todo mundo ter começado pegando uma vez.
@@ -93,7 +112,6 @@ export class Partida {
     }
     this.fase = 'jogando';
     this.fimRodada = this.treino ? Infinity : this.tempo + CONFIG.duracaoRodada;
-    return true;
   }
 
   // Posição informada pelo cliente. O dono da sala só aceita o que dá para andar no tempo que passou, sem atravessar paredes.
@@ -138,7 +156,11 @@ export class Partida {
 
   atualizar(dt: number) {
     this.tempo += dt;
-    if (this.fase === 'fim' && this.tempo >= this.fimTela) this.voltarAoLobby();
+    if (this.fase === 'fim' && this.tempo >= this.fimTela) {
+      // Próxima rodada, a não ser que a partida tenha acabado ou tenha saído gente demais.
+      if (this.rodada < this.totalRodadas && this.jogadores.size >= CONFIG.minJogadores) this.iniciarRodada();
+      else this.voltarAoLobby();
+    }
     if (this.fase !== 'jogando') return;
     for (const j of this.jogadores.values()) if (j.bot) this.moverBot(j, dt);
     this.checarCapturas();
@@ -157,6 +179,8 @@ export class Partida {
     const visao: Visao = {
       t: 'estado',
       fase: this.fase,
+      rodada: this.rodada,
+      total: this.totalRodadas,
       restante: this.fimRodada === Infinity ? null : Math.max(0, this.fimRodada - this.tempo),
       fugitivos: this.contar('fugitivo'),
       eu: {
@@ -252,6 +276,7 @@ export class Partida {
         } else {
           f.papel = 'pegador';
           f.congeladoAte = this.tempo + CONFIG.congelamentoInfectado;
+          p.pontos += CONFIG.pontosCaptura;
         }
       }
     }
@@ -268,9 +293,14 @@ export class Partida {
   }
 
   private terminar(vencedor: 'pegadores' | 'fugitivos') {
+    for (const j of this.jogadores.values()) if (j.papel === 'fugitivo') j.pontos += CONFIG.pontosSobreviver;
+    const final = this.rodada >= this.totalRodadas || this.jogadores.size < CONFIG.minJogadores;
     this.fase = 'fim';
-    this.fimTela = this.tempo + CONFIG.telaFim;
-    this.eventos.push({ t: 'fim', vencedor });
+    this.fimTela = this.tempo + (final ? CONFIG.telaFinal : CONFIG.telaFim);
+    const placar = [...this.jogadores.values()]
+      .map(({ id, nome, cor, pontos }) => ({ id, nome, cor, pontos }))
+      .sort((a, b) => b.pontos - a.pontos);
+    this.eventos.push({ t: 'fim', vencedor, rodada: this.rodada, total: this.totalRodadas, final, placar });
   }
 
   private voltarAoLobby() {

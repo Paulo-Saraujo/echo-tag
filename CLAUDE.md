@@ -18,7 +18,7 @@ Jogo de pega-pega online (até 10 jogadores) em que o pegador tem a tela escura 
 - `src/logica/partida.ts`: a partida como o dono da sala a vê (regras, validação de movimento, `visaoDe` filtrada por jogador).
 - `src/rede/`: PeerJS. O jogo só conhece a interface `Conexao`; trocar o P2P por servidor mexe só em `sala.ts`.
 - `src/cenas/`: cenas do Phaser (desenho e entrada). `src/ui.ts`: telas HTML de menu e lobby.
-- Em `npm run dev`, a cena fica em `window.cena` para inspeção.
+- Em `npm run dev`, a cena fica em `window.cena` e a partida do dono em `window.partida`, para inspeção. Para adiantar uma rodada nos testes, use `partida.fimRodada = partida.tempo + 0.1` (nunca `atualizar()` com dt grande: os bots atravessariam paredes).
 - `src/config.ts`: todos os números de balanceamento. `src/textos.ts`: todos os textos de interface.
 - Anti-trapaça: o dono da sala nunca envia a posição dos fugitivos para os pegadores, só os eventos de som.
 

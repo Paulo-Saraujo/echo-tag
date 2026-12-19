@@ -19,12 +19,20 @@
     .painel button:disabled { opacity: 0.45; cursor: default; }
     .painel button:focus-visible, .painel input:focus-visible { outline: 2px solid #ffe14d; outline-offset: 2px; }
     .linha { display: flex; gap: 8px; }
-    .status { margin: 0; min-height: 1.2em; color: #ffb3b3; font-size: 14px; }
+    .status { margin: 0; min-height: 1.2em; color: #9aa0b4; font-size: 14px; }
+    .status.erro { color: #ffb3b3; }
     .codigo-grande { margin: 0; font-size: 34px; letter-spacing: 8px; text-align: center; font-weight: bold; }
     .painel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
     .painel li { display: flex; align-items: center; gap: 8px; }
     .painel li small { color: #9aa0b4; }
     .cor { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+    .rodadas { align-items: center; margin: 0; }
+    .rodadas button { width: 36px; padding: 4px 0; }
+    .rodadas strong { min-width: 24px; text-align: center; }
+    .destaque { margin: 0; font-size: 18px; font-weight: bold; text-align: center; }
+    .placar li { padding: 3px 6px; border-radius: 4px; }
+    .placar li.eu { background: #2a2d3a; }
+    .placar .pontos { margin-left: auto; font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>

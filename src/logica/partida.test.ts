@@ -7,11 +7,12 @@ import { CONFIG } from '../config.ts';
 
 const mapa = criarMapa(PLANTA);
 
-function partidaCom3() {
+function partidaCom3(rodadas = 1) {
   const p = new Partida(mapa, false, () => 0.5);
   p.entrar('a', 'Ana');
   p.entrar('b', 'Bia');
   p.entrar('c', 'Caio');
+  p.definirRodadas(rodadas);
   assert.equal(p.iniciar(), true);
   const todos = [...p.jogadores.values()];
   return { p, peg: todos.find((j) => j.papel === 'pegador')!, fugs: todos.filter((j) => j.papel === 'fugitivo') };
@@ -92,7 +93,7 @@ test('infecção: pego vira pegador; sem fugitivos os pegadores vencem e todos v
   p.atualizar(0.05);
   assert.equal(p.fase, 'fim');
   assert.ok(p.tirarEventos().some((e) => e.t === 'fim' && e.vencedor === 'pegadores'));
-  p.atualizar(CONFIG.telaFim);
+  p.atualizar(CONFIG.telaFinal);
   assert.equal(p.fase, 'lobby');
 });
 
@@ -106,4 +107,51 @@ test('se o pegador sair, um fugitivo vira pegador', () => {
   const { p, peg } = partidaCom3();
   p.sair(peg.id);
   assert.equal([...p.jogadores.values()].filter((j) => j.papel === 'pegador').length, 1);
+});
+
+test('pontos: captura vale para quem pegou; sobreviver vale para os fugitivos vivos', () => {
+  const { p, peg, fugs } = partidaCom3();
+  p.atualizar(CONFIG.congelamentoInicial + 0.1);
+  fugs[0].x = peg.x + 0.4; fugs[0].y = peg.y;
+  p.atualizar(0.05);
+  p.atualizar(CONFIG.duracaoRodada);
+  const fim = p.tirarEventos().find((e) => e.t === 'fim');
+  assert.ok(fim && fim.t === 'fim' && fim.final);
+  assert.equal(peg.pontos, CONFIG.pontosCaptura);
+  assert.equal(fugs[0].pontos, 0);
+  assert.equal(fugs[1].pontos, CONFIG.pontosSobreviver);
+  assert.deepEqual(fim.placar.map((l) => l.id), [fugs[1].id, peg.id, fugs[0].id]);
+});
+
+test('partida de 3 rodadas: placar entre rodadas, papéis sorteados de novo e lobby no fim', () => {
+  const { p } = partidaCom3(3);
+  const pegadoresIniciais: string[] = [];
+  for (let r = 1; r <= 3; r++) {
+    assert.equal(p.fase, 'jogando');
+    assert.equal(p.rodada, r);
+    pegadoresIniciais.push([...p.jogadores.values()].find((j) => j.papel === 'pegador')!.id);
+    p.atualizar(CONFIG.duracaoRodada + 0.1);
+    const fim = p.tirarEventos().find((e) => e.t === 'fim');
+    assert.ok(fim && fim.t === 'fim');
+    assert.equal(fim.final, r === 3);
+    p.atualizar(r === 3 ? CONFIG.telaFinal : CONFIG.telaFim);
+  }
+  assert.equal(p.fase, 'lobby');
+  assert.equal(new Set(pegadoresIniciais).size, 3); // cada um começou pegando uma vez
+  // Nova partida zera os pontos.
+  p.iniciar();
+  assert.ok([...p.jogadores.values()].every((j) => j.pontos === 0));
+});
+
+test('número de rodadas: limitado e só muda no lobby; sem gente suficiente volta ao lobby', () => {
+  const { p } = partidaCom3(99);
+  assert.equal(p.totalRodadas, CONFIG.maxRodadas);
+  p.definirRodadas(2);
+  assert.equal(p.totalRodadas, CONFIG.maxRodadas);
+  p.sair('c');
+  p.atualizar(CONFIG.duracaoRodada + 0.1);
+  const fim = p.tirarEventos().find((e) => e.t === 'fim');
+  assert.ok(fim && fim.t === 'fim' && fim.final);
+  p.atualizar(CONFIG.telaFinal);
+  assert.equal(p.fase, 'lobby');
 });

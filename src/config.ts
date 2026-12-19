@@ -27,7 +27,12 @@ export const CONFIG = {
   duracaoRodada: 240,
   congelamentoInicial: 10,
   congelamentoInfectado: 2,
-  telaFim: 6, // segundos mostrando o resultado antes de voltar ao lobby
+  telaFim: 6, // segundos mostrando o placar entre uma rodada e outra
+  telaFinal: 12, // segundos mostrando o placar final antes de voltar ao lobby
+  rodadasPadrao: 5,
+  maxRodadas: 10,
+  pontosSobreviver: 150, // para cada fugitivo vivo quando o tempo acaba
+  pontosCaptura: 50, // para quem pegou
 
   // Rede
   tickRede: 0.05, // o dono da sala manda o estado 20 vezes por segundo

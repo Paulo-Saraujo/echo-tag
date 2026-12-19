@@ -49,6 +49,7 @@ function abrirPeer(): Promise<{ peer: Peer; codigo: string }> {
 // Cria uma sala (ou um treino offline com bots) e devolve a conexão do próprio dono.
 export async function criarSala(nome: string, treino: boolean): Promise<Conexao> {
   const partida = new Partida(criarMapa(PLANTA), treino);
+  if (import.meta.env.DEV) Object.assign(window, { partida }); // para inspecionar e adiantar o tempo durante testes
   const remotos = new Map<string, DataConnection>();
   let peer: Peer | null = null;
   let codigo = '';
@@ -63,7 +64,7 @@ export async function criarSala(nome: string, treino: boolean): Promise<Conexao>
     const jogadores = [...partida.jogadores.values()].map(({ id, nome, cor, bot }) => ({ id, nome, cor, bot }));
     for (const j of partida.jogadores.values()) {
       if (j.bot) continue;
-      const info: InfoLobby = { t: 'lobby', codigo, dono: DONO, voce: j.id, fase: partida.fase, treino, jogadores };
+      const info: InfoLobby = { t: 'lobby', codigo, dono: DONO, voce: j.id, fase: partida.fase, treino, rodadas: partida.totalRodadas, jogadores };
       enviarPara(j.id, info);
     }
   };
@@ -77,6 +78,7 @@ export async function criarSala(nome: string, treino: boolean): Promise<Conexao>
       case 'trocarPapel': partida.trocarPapel(id); break;
       case 'iniciar': if (id === DONO && partida.iniciar()) avisarLobby(); break;
       case 'bot': if (id === DONO && partida.fase === 'lobby' && adicionarBot()) avisarLobby(); break;
+      case 'rodadas': if (id === DONO) { partida.definirRodadas(msg.n); avisarLobby(); } break;
     }
   };
 
