@@ -48,7 +48,7 @@ export function iniciarUI(cena: CenaJogo) {
     con?.enviar({ t: 'chat', texto: campoChat.value });
     campoChat.value = '';
   };
-  campoChat.onkeydown = (e) => e.key === 'Enter' && enviarChat();
+  campoChat.onkeydown = (e) => { if (e.key === 'Enter') enviarChat(); }; // com chaves: devolver false aqui cancelaria a tecla
   const chat = el('div', { className: 'chat' },
     el('h3', { textContent: TEXTOS.chat }),
     mensagens,
@@ -156,7 +156,7 @@ export function iniciarUI(cena: CenaJogo) {
       sessionStorage.setItem('sala', codigo.value.trim());
       conectar(TEXTOS.conectando, () => entrarSala(codigo.value, lerNome()));
     };
-    codigo.onkeydown = (e) => e.key === 'Enter' && entrar();
+    codigo.onkeydown = (e) => { if (e.key === 'Enter') entrar(); };
     mostrar(
       'menu',
       el('h1', { textContent: TEXTOS.titulo }),
