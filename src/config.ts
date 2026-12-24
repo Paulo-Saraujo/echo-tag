@@ -15,7 +15,8 @@ export const CONFIG = {
   palma: { recarga: 8, alcance: 4, raios: 72 },
   ricochetes: 2,
 
-  velSom: 18, // velocidade visual da frente da onda
+  velSom: 12, // velocidade visual da frente da onda
+  raiosOnda: 90, // só para o desenho da onda (mais que isso pesa com muita gente correndo); o que o eco revela depende dos raios de cada som
   brilhoDuracao: 1.5, // quanto tempo um ponto aceso leva para sumir
   trechoParede: 0.35, // metade do comprimento do trecho de parede que acende
   batidaIntervalo: 0.3, // intervalo mínimo entre brilhos de batida na parede

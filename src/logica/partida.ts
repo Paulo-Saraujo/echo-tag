@@ -20,7 +20,7 @@ export interface Jogador {
 }
 
 export type Evento =
-  | { t: 'eco'; origem: string; ox: number; oy: number; cor: number; alcance: number; raios: number; palma: boolean; tocados: (ToqueJogador & { cor: number; dir: number })[] }
+  | { t: 'eco'; origem: string; ox: number; oy: number; dir: number; cor: number; alcance: number; raios: number; palma: boolean; tocados: (ToqueJogador & { cor: number; dir: number })[] }
   | { t: 'pego'; id: string; por: string }
   | { t: 'fim'; vencedor: 'pegadores' | 'fugitivos'; rodada: number; total: number; final: boolean; placar: Placar }
   | { t: 'chat'; nome: string; cor: number; texto: string }
@@ -293,7 +293,7 @@ export class Partida {
     const alvos = [...this.jogadores.values()].filter((j) => j !== origem && j.papel !== 'espectador');
     const tocados = jogadoresTocados(eco, alvos, CONFIG.raioJogador)
       .map((t) => ({ ...t, cor: this.jogadores.get(t.id)!.cor, dir: this.jogadores.get(t.id)!.dir }));
-    this.eventos.push({ t: 'eco', origem: origem.id, ox: origem.x, oy: origem.y, cor: origem.cor, alcance, raios, palma, tocados });
+    this.eventos.push({ t: 'eco', origem: origem.id, ox: origem.x, oy: origem.y, dir: origem.dir, cor: origem.cor, alcance, raios, palma, tocados });
   }
 
   private moverBot(b: Jogador, dt: number) {

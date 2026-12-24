@@ -199,7 +199,7 @@ test('anti-trapaça do fugitivo: recebe só quem está na linha de visão, e nen
   Object.assign(fugs[1], { x: 3.5, y: 7.5 }); // mesmo quarto
   Object.assign(peg, { x: 20.5, y: 7.5 }); // atrás da parede
   assert.deepEqual(p.visaoDe(fugs[0].id)?.outros.map((o) => o.id), [fugs[1].id]);
-  const eco: Evento = { t: 'eco', origem: fugs[1].id, ox: 3.5, oy: 7.5, cor: 0, alcance: 7, raios: 48, palma: false, tocados: [] };
+  const eco: Evento = { t: 'eco', origem: fugs[1].id, ox: 3.5, oy: 7.5, dir: 0, cor: 0, alcance: 7, raios: 48, palma: false, tocados: [] };
   assert.equal(p.recebe(fugs[0].id, eco), false);
   assert.equal(p.recebe(peg.id, eco), true);
   assert.equal(p.recebe(fugs[0].id, { t: 'pego', id: fugs[1].id, por: peg.id }), true);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { criarMapa, direcao, moverComColisao, pecasDeMovel } from './mapa.ts';
-import { lancarEco, jogadoresTocados } from './eco.ts';
+import { frenteDaOnda, lancarEco, jogadoresTocados } from './eco.ts';
 import { PLANTA } from './planta.ts';
 import { celulaVisivel, jogadorVisivel } from './visao.ts';
 
@@ -88,4 +88,23 @@ test('móveis: blocos encostados viram uma peça só, e o eco diz qual bloco ati
   const { toques } = lancarEco(m, 4.5, 1.5, 10, 4, 0); // raio para a direita bate no móvel (5,1)
   assert.deepEqual([toques[0].cx, toques[0].cy], [5, 1]);
   assert.deepEqual([direcao(0, 1), direcao(-1, 0.2), direcao(1, 0), direcao(0.3, -1)], [0, 1, 2, 3]);
+});
+
+test('onda: círculo fechado no aberto, volta ao bater na parede e se parte na porta', () => {
+  const aberto = criarMapa(['#########', ...Array(7).fill('#.......#'), '#########']); // piso de 1 a 8
+  const eco = lancarEco(aberto, 4.5, 4.5, 6, 180, 2);
+  const livre = frenteDaOnda(eco, 2);
+  assert.equal(livre.length, 180); // fechado
+  assert.ok(livre.every((l) => Math.abs(Math.hypot(l.x1 - 4.5, l.y1 - 4.5) - 2) < 1e-6));
+  // Depois de 4,5 blocos ela bateu na parede (a 3,5) e está voltando: nada passa dela, e o raio reto está a 1 dela.
+  const volta = frenteDaOnda(eco, 4.5);
+  assert.ok(volta.every((l) => [l.x1, l.y1, l.x2, l.y2].every((v) => v > 1 - 1e-6 && v < 8 + 1e-6)));
+  assert.ok(volta.some((l) => Math.hypot(l.x1 - 7, l.y1 - 4.5) < 1e-3));
+  assert.equal(frenteDaOnda(eco, 6.1).length, 0); // passou do alcance
+
+  const porta = criarMapa(['#######', '#..#..#', '#.....#', '#..#..#', '#######']); // vão em (3,2)
+  const partida = frenteDaOnda(lancarEco(porta, 1.5, 2.5, 5, 180, 2), 3.5);
+  assert.ok(partida.some((l) => l.x1 > 4)); // passou pela porta
+  assert.ok(partida.length < 180); // e não ficou ligada com o pedaço que bateu na parede
+  assert.ok(partida.every((l) => (l.x1 - 3.5) * (l.x2 - 3.5) > 0 || (l.y1 > 2 && l.y1 < 3))); // só cruza no vão
 });

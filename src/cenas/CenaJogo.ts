@@ -5,7 +5,7 @@ import { CONFIG } from '../config.ts';
 import { TEXTOS } from '../textos.ts';
 import { PLANTA } from '../logica/planta.ts';
 import { criarMapa, moverComColisao, pecasDeMovel, type Mapa } from '../logica/mapa.ts';
-import { lancarEco, type Eco } from '../logica/eco.ts';
+import { frenteDaOnda, lancarEco, type Eco } from '../logica/eco.ts';
 import { celulaVisivel, jogadorVisivel } from '../logica/visao.ts';
 import { tocar, type Som } from '../som.ts';
 import type { Visao, Evento } from '../logica/partida.ts';
@@ -13,8 +13,8 @@ import type { Conexao } from '../rede/sala.ts';
 import type { MsgServidor, InfoLobby } from '../rede/mensagens.ts';
 
 type EventoEco = Extract<Evento, { t: 'eco' }>;
-interface EcoVivo { eco: Eco; ox: number; oy: number; cor: number; criado: number; fim: number; tocados: EventoEco['tocados'] }
-interface Anel { x: number; y: number; raio: number; criado: number }
+interface EcoVivo { eco: Eco; evento: EventoEco; criado: number; fim: number }
+interface Onda { eco: Eco; alcance: number; cor: number; alfa: number; criado: number }
 interface Batida { x: number; y: number; vertical: boolean; criado: number }
 interface Pose { x: number; y: number; linha: number; andado: number }
 interface Boneco { corpo: Phaser.GameObjects.Sprite; camisa: Phaser.GameObjects.Sprite; venda: Phaser.GameObjects.Sprite }
@@ -24,6 +24,8 @@ const R = CONFIG.raioJogador;
 const QUADRO = 256; // cada quadro das folhas do GPT: 32 pixels de arte em blocos de 8x8
 const ESCALA_BONECO = T / QUADRO; // reduz 8x: um pixel de arte vira um pixel do jogo
 const PASSO_ANIMACAO = 0.35; // blocos andados por quadro da caminhada
+const CRISTAS = [1, 0.6, 0.35]; // força de cada crista da onda, da frente para trás
+const DIST_CRISTAS = 0.4; // blocos entre uma crista e outra
 const TRACO_ESCURO = 24; // brilho abaixo do qual um pixel da arte do mapa é traço de contorno
 
 export class CenaJogo extends Phaser.Scene {
@@ -45,7 +47,7 @@ export class CenaJogo extends Phaser.Scene {
   private bonecos = new Map<string, Boneco>();
   private poses = new Map<string, Pose>();
   private ecos: EcoVivo[] = [];
-  private aneis: Anel[] = [];
+  private ondas: Onda[] = [];
   private batidas: Batida[] = [];
   private aviso = { texto: '', ate: 0 };
   private fundo!: Phaser.GameObjects.Image;
@@ -158,7 +160,7 @@ export class CenaJogo extends Phaser.Scene {
       }
     }
     this.ecos = this.ecos.filter((e) => e.fim > this.agora);
-    this.aneis = this.aneis.filter((a) => this.agora - a.criado < 0.5);
+    this.ondas = this.ondas.filter((o) => (this.agora - o.criado) * CONFIG.velSom < o.alcance + CRISTAS.length * DIST_CRISTAS);
     this.batidas = this.batidas.filter((b) => this.agora - b.criado < 0.4);
     this.alvoCamera.x = this.eu.x * T;
     this.alvoCamera.y = this.eu.y * T;
@@ -174,7 +176,7 @@ export class CenaJogo extends Phaser.Scene {
     this.exibidos.clear();
     this.poses.clear();
     this.ecos = [];
-    this.aneis = [];
+    this.ondas = [];
     this.batidas = [];
     this.aviso.ate = 0;
   }
@@ -191,7 +193,7 @@ export class CenaJogo extends Phaser.Scene {
     }
     if (trocouPapel) {
       this.ecos = [];
-      this.aneis = [];
+      this.ondas = [];
       this.batidas = [];
       this.fundo.setVisible(v.eu.papel !== 'pegador');
     }
@@ -222,13 +224,13 @@ export class CenaJogo extends Phaser.Scene {
         ? { x: m.x + Math.sign(ix) * R, y: m.y, vertical: true, criado: this.agora }
         : { x: m.x, y: m.y + Math.sign(iy) * R, vertical: false, criado: this.agora });
     }
-    // Próprio passo: som baixo para os dois papéis e, no fugitivo, um anel. O eco de verdade quem gera é o dono da sala.
+    // Próprio passo: som baixo para os dois papéis e, no fugitivo, a onda. O eco de verdade quem gera é o dono da sala.
     const p = this.devagar ? CONFIG.passoDevagar : CONFIG.passoCorrida;
     this.andado += andou;
     if (this.andado >= p.distancia) {
       this.andado = 0;
       tocar('passo', CONFIG.volumeProprioPasso * (this.devagar ? 0.4 : 1), 0);
-      if (!pegador) this.aneis.push({ x: m.x, y: m.y, raio: p.alcance / 4, criado: this.agora });
+      if (!pegador) this.soltarOnda(m.x, m.y, p.alcance, this.minhaCor(), 0.5); // mostra até onde o próprio barulho chega
     }
   }
 
@@ -241,9 +243,17 @@ export class CenaJogo extends Phaser.Scene {
   private adicionarEco(e: EventoEco) {
     this.ecos.push({
       eco: lancarEco(this.mapa, e.ox, e.oy, e.alcance, e.raios, CONFIG.ricochetes),
-      ox: e.ox, oy: e.oy, cor: e.cor, criado: this.agora, tocados: e.tocados,
-      fim: this.agora + e.alcance / CONFIG.velSom + CONFIG.brilhoDuracao,
+      evento: e, criado: this.agora, fim: this.agora + e.alcance / CONFIG.velSom + CONFIG.brilhoDuracao,
     });
+    this.soltarOnda(e.ox, e.oy, e.alcance, e.cor, 1);
+  }
+
+  private soltarOnda(x: number, y: number, alcance: number, cor: number, alfa: number) {
+    this.ondas.push({ eco: lancarEco(this.mapa, x, y, alcance, CONFIG.raiosOnda, CONFIG.ricochetes), alcance, cor, alfa, criado: this.agora });
+  }
+
+  private minhaCor() {
+    return this.lobby?.jogadores.find((j) => j.id === this.lobby?.voce)?.cor ?? 0xffffff;
   }
 
   private avisar(texto: string, segundos: number) {
@@ -270,6 +280,8 @@ export class CenaJogo extends Phaser.Scene {
       return;
     }
     const pegador = v.eu.papel === 'pegador';
+    if (v.eu.papel === 'fugitivo') this.desenharNevoa();
+    for (const o of this.ondas) this.desenharOnda(o);
     if (pegador) {
       for (const e of this.ecos) this.desenharEco(e);
       for (const b of this.batidas) {
@@ -277,13 +289,6 @@ export class CenaJogo extends Phaser.Scene {
         g.lineStyle(2, 0xffffff, 1 - (this.agora - b.criado) / 0.4);
         if (b.vertical) g.lineBetween(b.x * T, b.y * T - h, b.x * T, b.y * T + h);
         else g.lineBetween(b.x * T - h, b.y * T, b.x * T + h, b.y * T);
-      }
-    } else {
-      if (v.eu.papel === 'fugitivo') this.desenharNevoa();
-      for (const a of this.aneis) {
-        const k = (this.agora - a.criado) / 0.5;
-        g.lineStyle(1, 0xffffff, 0.6 * (1 - k));
-        g.strokeCircle(a.x * T, a.y * T, a.raio * T * k);
       }
     }
 
@@ -301,7 +306,7 @@ export class CenaJogo extends Phaser.Scene {
       this.nome(o.id, o.nome, e.x, e.y, pegador ? 0.5 : 1);
       comNome.add(o.id);
     }
-    const minhaCor = this.lobby?.jogadores.find((j) => j.id === this.lobby?.voce)?.cor ?? 0xffffff;
+    const minhaCor = this.minhaCor();
     if (pegador) {
       this.contorno(this.eu.x, this.eu.y, this.quadroDe('eu', this.eu.x, this.eu.y), minhaCor, 0.4);
     } else if (v.eu.papel === 'fugitivo') {
@@ -358,6 +363,24 @@ export class CenaJogo extends Phaser.Scene {
     p.linha = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 1 : 2) : dy > 0 ? 0 : 3;
     p.andado += d;
     return p.linha * 4 + (Math.floor(p.andado / PASSO_ANIMACAO) % 4);
+  }
+
+  // Som se espalhando: cristas na cor de quem fez o barulho, que batem nas paredes e enfraquecem até o fim do alcance.
+  private desenharOnda(o: Onda) {
+    const frente = (this.agora - o.criado) * CONFIG.velSom;
+    CRISTAS.forEach((forca, i) => {
+      const dist = frente - i * DIST_CRISTAS;
+      if (dist <= 0 || dist >= o.alcance) return;
+      this.g.lineStyle(CRISTAS.length - i, o.cor, o.alfa * forca * (1 - (dist / o.alcance) ** 2)); // some só no fim do alcance
+      this.g.beginPath();
+      let ant: { x2: number; y2: number } | undefined;
+      for (const l of frenteDaOnda(o.eco, dist)) {
+        if (l.x1 !== ant?.x2 || l.y1 !== ant.y2) this.g.moveTo(l.x1 * T, l.y1 * T); // onde a onda se partiu
+        this.g.lineTo(l.x2 * T, l.y2 * T);
+        ant = l;
+      }
+      this.g.strokePath();
+    });
   }
 
   // Contorno de jogador na tela do pegador, na cor dele.
@@ -469,20 +492,11 @@ export class CenaJogo extends Phaser.Scene {
   private desenharEco(e: EcoVivo) {
     const g = this.g;
     const idade = this.agora - e.criado;
-    const frente = idade * CONFIG.velSom;
     // Brilho de um ponto que a frente da onda alcançou após percorrer dist: acende e some em brilhoDuracao.
     const brilho = (dist: number) => {
       const t = idade - dist / CONFIG.velSom;
       return t < 0 ? 0 : Math.max(0, 1 - t / CONFIG.brilhoDuracao);
     };
-
-    g.lineStyle(1, 0xffffff, 0.12 * Math.max(0, 1 - idade / (e.fim - e.criado)));
-    for (const s of e.eco.segmentos) {
-      if (s.dist0 >= frente) continue;
-      const len = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
-      const k = len === 0 ? 1 : Math.min(1, (frente - s.dist0) / len);
-      g.lineBetween(s.x1 * T, s.y1 * T, (s.x1 + (s.x2 - s.x1) * k) * T, (s.y1 + (s.y2 - s.y1) * k) * T);
-    }
 
     const h = CONFIG.trechoParede;
     for (const t of e.eco.toques) {
@@ -498,15 +512,14 @@ export class CenaJogo extends Phaser.Scene {
       else g.lineBetween((t.x - h) * T, t.y * T, (t.x + h) * T, t.y * T);
     }
 
-    for (const t of e.tocados) {
+    for (const t of e.evento.tocados) {
       const a = brilho(t.dist);
       if (a > 0) this.contorno(t.x, t.y, t.dir * 4 + 1, t.cor, a); // parado, virado para onde andava
     }
 
+    // Quem fez o barulho pisca no lugar do passo. Na palma não precisa: o pegador já aparece sempre na tela.
+    const { ox, oy, dir, cor, palma } = e.evento;
     const origem = 1 - idade / 0.4;
-    if (origem > 0) {
-      g.fillStyle(e.cor, origem);
-      g.fillCircle(e.ox * T, e.oy * T, 3);
-    }
+    if (!palma && origem > 0) this.contorno(ox, oy, dir * 4 + 1, cor, origem);
   }
 }
