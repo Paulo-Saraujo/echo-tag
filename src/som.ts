@@ -1,5 +1,5 @@
 // Sons com Web Audio: volume e lado (esquerda/direita) por chamada.
-// Usa public/sons/<nome>.ogg quando o arquivo existe; até lá, um som provisório gerado aqui (placeholder, como os círculos).
+// Usa public/sons/<nome>.ogg; enquanto o arquivo não carrega (ou se faltar), toca um som provisório gerado aqui.
 export type Som = 'passo' | 'palma';
 
 let ctx: AudioContext | null = null;
@@ -17,7 +17,16 @@ function ruido(c: AudioContext, segundos: number, suavizar: number, envelope: (t
   return buf;
 }
 
-// Criado só no primeiro som: depois de um clique na página o navegador já libera o áudio.
+// Cada arquivo vem gravado num volume: deixa todos com o mesmo pico, para o equilíbrio do jogo não depender da gravação.
+function nivelar(b: AudioBuffer) {
+  const canais = Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i));
+  let pico = 0;
+  for (const d of canais) for (const v of d) pico = Math.max(pico, Math.abs(v));
+  if (pico) for (const d of canais) for (let i = 0; i < d.length; i++) d[i] /= pico;
+  return b;
+}
+
+// Criado no primeiro clique: é quando o navegador libera o áudio, e dá tempo de os arquivos carregarem antes do primeiro passo.
 function iniciar(): AudioContext {
   const c = new AudioContext();
   sons = {
@@ -28,11 +37,13 @@ function iniciar(): AudioContext {
     fetch(`sons/${nome}.ogg`)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject()))
       .then((b) => c.decodeAudioData(b))
-      .then((b) => (sons[nome] = b))
+      .then((b) => (sons[nome] = nivelar(b)))
       .catch(() => {}); // sem o arquivo, fica o provisório
   }
   return c;
 }
+
+addEventListener('pointerdown', () => { ctx ??= iniciar(); }, { once: true });
 
 export function tocar(som: Som, volume: number, lado: number) {
   ctx ??= iniciar();
