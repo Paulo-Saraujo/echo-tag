@@ -8,6 +8,8 @@ import { jogadorVisivel } from './visao.ts';
 export type Papel = 'fugitivo' | 'pegador' | 'espectador';
 export type Fase = 'lobby' | 'jogando' | 'fim';
 export type Visual = Record<keyof typeof CONFIG.visual, number>; // posição escolhida em cada lista de CONFIG.visual
+export const PARTES_VISUAL = Object.keys(CONFIG.visual) as (keyof Visual)[];
+export const criarVisual = (valor: (parte: keyof Visual) => number) => Object.fromEntries(PARTES_VISUAL.map((p) => [p, valor(p)])) as Visual;
 
 export interface Jogador {
   id: string; nome: string; cor: number; bot: boolean;
@@ -71,7 +73,7 @@ export class Partida {
       id, nome, bot, cor: CONFIG.cores.find((c) => !usadas.has(c))!,
       papel: this.fase === 'lobby' ? 'fugitivo' : 'espectador', x: p.x, y: p.y, pontos: 0,
       congeladoAte: 0, proximaPalma: 0, andado: 0, inicioPasso: this.tempo, credito: 0, ultimoMov: this.tempo,
-      teleporte: 0, corrigir: true, voltaAte: 0, botDir: { x: 0, y: 0, devagar: false, troca: 0 }, dir: 0, visual: { cabelo: 0, venda: 0 },
+      teleporte: 0, corrigir: true, voltaAte: 0, botDir: { x: 0, y: 0, devagar: false, troca: 0 }, dir: 0, visual: criarVisual(() => 0),
       canto: { x: p.x, y: p.y, desde: this.tempo },
     };
     this.jogadores.set(id, j);
@@ -109,10 +111,10 @@ export class Partida {
   }
 
   // Só aparência, então vale a qualquer hora: quem entra no meio da partida também chega com o visual dele.
-  mudarVisual(id: string, { cabelo, venda }: Visual): boolean {
+  mudarVisual(id: string, visual: Visual): boolean {
     const j = this.jogadores.get(id);
-    if (!j || !(cabelo in CONFIG.visual.cabelo) || !(venda in CONFIG.visual.venda)) return false;
-    j.visual = { cabelo, venda };
+    if (!j || !PARTES_VISUAL.every((p) => visual[p] in CONFIG.visual[p])) return false;
+    j.visual = criarVisual((p) => visual[p]);
     return true;
   }
 

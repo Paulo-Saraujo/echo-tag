@@ -12,7 +12,7 @@
     .painel { background: #15161f; border: 1px solid #3a3d52; border-radius: 10px; padding: 24px 28px; width: min(340px, 90vw); display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; max-height: 94vh; overflow-y: auto; }
     .titulo .painel { background: none; border-color: transparent; text-shadow: 0 1px 3px #000, 0 0 6px #000; } /* sem painel: a arte já é escura no meio */
     .titulo .painel button { text-shadow: none; }
-    .painel.largo { width: min(720px, 94vw); flex-direction: row; flex-wrap: wrap; gap: 24px; }
+    .painel.largo { width: min(850px, 94vw); flex-direction: row; flex-wrap: wrap; gap: 24px; }
     .coluna, .chat { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .coluna { flex: 1 1 280px; }
     .chat { flex: 1 1 260px; }
@@ -24,10 +24,14 @@
     .previas { display: flex; justify-content: center; gap: 24px; background: #0d0e14; border: 1px solid #3a3d52; border-radius: 6px; padding: 6px; }
     .previas canvas { width: 96px; height: 96px; image-rendering: pixelated; }
     .opcao { display: flex; align-items: center; gap: 10px; }
+    .opcao > div { display: flex; flex-direction: column; gap: 6px; }
     .opcao > span { flex: none; width: 52px; color: #9aa0b4; font-size: 14px; }
     .paleta { display: flex; flex-wrap: wrap; gap: 6px; }
     .painel button.amostra { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 3px solid transparent; }
     .painel button.amostra[aria-pressed="true"] { border-color: #fff; }
+    .painel button.forma { padding: 0; background: #0d0e14; border: 2px solid #3a3d52; line-height: 0; }
+    .painel button.forma[aria-pressed="true"] { border-color: #fff; }
+    .forma canvas { width: 40px; height: 40px; image-rendering: pixelated; }
     .painel button.amostra:disabled { opacity: 0.15; }
     .painel h1 { margin: 0; letter-spacing: 4px; text-align: center; }
     .painel h1 img { display: block; width: 100%; height: auto; max-height: 32vh; object-fit: contain; image-rendering: auto; }

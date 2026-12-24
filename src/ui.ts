@@ -4,7 +4,7 @@ import { TEXTOS } from './textos.ts';
 import { criarSala, entrarSala, type Conexao } from './rede/sala.ts';
 import { TAMANHO_NOME, TAMANHO_CHAT, type InfoLobby, type MsgServidor } from './rede/mensagens.ts';
 import type { CenaJogo } from './cenas/CenaJogo.ts';
-import type { Visual } from './logica/partida.ts';
+import { criarVisual, type Visual } from './logica/partida.ts';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...filhos: (Node | string)[]) {
   const e: HTMLElementTagNameMap[K] = document.createElement(tag);
@@ -24,14 +24,15 @@ function bolinha(cor: number) {
 }
 
 // O visual escolhido fica guardado no navegador e vale para as próximas salas e para o treino.
-const lerVisual = (): Visual => ({ cabelo: Number(localStorage.getItem('visual-cabelo')), venda: Number(localStorage.getItem('visual-venda')) });
+const lerVisual = () => criarVisual((parte) => Number(localStorage.getItem(`visual-${parte}`)));
 
-function amostras(cores: number[], nomes: string[], escolhida: number, escolher: (i: number) => void, usadas?: Set<number>) {
-  return el('div', { className: 'paleta' }, ...cores.map((cor, i) => {
-    const b = el('button', { className: 'amostra', title: nomes[i], disabled: usadas?.has(cor) ?? false, onclick: () => escolher(i) });
-    b.style.background = corCss(cor);
-    b.setAttribute('aria-label', nomes[i]);
+// Fileira de botões em que só um fica marcado.
+function escolhas(className: string, nomes: string[], escolhida: number, escolher: (i: number) => void, enfeitar: (b: HTMLButtonElement, i: number) => void) {
+  return el('div', { className: 'paleta' }, ...nomes.map((nome, i) => {
+    const b = el('button', { className, title: nome, onclick: () => escolher(i) });
+    b.setAttribute('aria-label', nome);
     b.setAttribute('aria-pressed', String(i === escolhida));
+    enfeitar(b, i);
     return b;
   }));
 }
@@ -224,12 +225,20 @@ export function iniciarUI(cena: CenaJogo) {
       c.setAttribute('aria-label', pegador ? TEXTOS.previaPegador : TEXTOS.previaFugitivo);
       return c;
     };
-    const opcao = (nome: string, paleta: Node) => el('div', { className: 'opcao' }, el('span', { textContent: nome }), paleta);
+    const cores = (parte: 'cabelo' | 'venda', nomes: string[]) =>
+      escolhas('amostra', nomes, eu.visual[parte], (i) => mudar(parte, i), (b, i) => { b.style.background = corCss(CONFIG.visual[parte][i]); });
+    const formas = (parte: 'corte' | 'roupa' | 'acessorio', nomes: string[]) =>
+      escolhas('forma', nomes, eu.visual[parte], (i) => mudar(parte, i), (b, i) => b.append(cena.retrato(eu.cor, { ...eu.visual, [parte]: i }, parte === 'acessorio')));
+    const opcao = (nome: string, ...fileiras: Node[]) => el('div', { className: 'opcao' }, el('span', { textContent: nome }), el('div', {}, ...fileiras));
     const visual = el('div', { className: 'visual' },
       el('div', { className: 'previas' }, previa(false), previa(true)),
-      opcao(TEXTOS.camisa, amostras(CONFIG.cores, TEXTOS.nomesCores, CONFIG.cores.indexOf(eu.cor), (i) => con?.enviar({ t: 'cor', cor: CONFIG.cores[i] }), usadas)),
-      opcao(TEXTOS.cabelo, amostras(CONFIG.visual.cabelo, TEXTOS.nomesCabelo, eu.visual.cabelo, (i) => mudar('cabelo', i))),
-      opcao(TEXTOS.venda, amostras(CONFIG.visual.venda, TEXTOS.nomesVenda, eu.visual.venda, (i) => mudar('venda', i))));
+      opcao(TEXTOS.roupa, formas('roupa', TEXTOS.nomesRoupa),
+        escolhas('amostra', TEXTOS.nomesCores, CONFIG.cores.indexOf(eu.cor), (i) => con?.enviar({ t: 'cor', cor: CONFIG.cores[i] }), (b, i) => {
+          b.style.background = corCss(CONFIG.cores[i]);
+          b.disabled = usadas.has(CONFIG.cores[i]);
+        })),
+      opcao(TEXTOS.cabelo, formas('corte', TEXTOS.nomesCorte), cores('cabelo', TEXTOS.nomesCabelo)),
+      opcao(TEXTOS.acessorio, formas('acessorio', TEXTOS.nomesAcessorio), cores('venda', TEXTOS.nomesVenda)));
     const copiar = el('button', { textContent: TEXTOS.copiar, className: 'secundario' });
     copiar.onclick = () => navigator.clipboard.writeText(l.codigo).then(() => (copiar.textContent = TEXTOS.copiado));
     const poucos = l.jogadores.length < CONFIG.minJogadores;

@@ -8,7 +8,7 @@ import { criarMapa, moverComColisao, pecasDeMovel, type Mapa } from '../logica/m
 import { frenteDaOnda, lancarEco, type Eco } from '../logica/eco.ts';
 import { celulaVisivel, jogadorVisivel } from '../logica/visao.ts';
 import { tocar, type Som } from '../som.ts';
-import type { Visao, Visual, Evento } from '../logica/partida.ts';
+import { criarVisual, type Visao, type Visual, type Evento } from '../logica/partida.ts';
 import type { Conexao } from '../rede/sala.ts';
 import type { MsgServidor, InfoLobby } from '../rede/mensagens.ts';
 
@@ -23,7 +23,7 @@ const R = CONFIG.raioJogador;
 const QUADRO = 256; // cada quadro das folhas do GPT: 32 pixels de arte em blocos de 8x8
 const N_CAMADAS = 4; // ver camadas()
 const CORES_CABELO = [0x3b2020, 0x593026, 0x804232, 0xab6044]; // cores da folha do personagem que só o cabelo usa
-const VISUAL_PADRAO: Visual = { cabelo: 0, venda: 0 };
+const VISUAL_PADRAO = criarVisual(() => 0);
 const PASSO_ANIMACAO = 0.35; // blocos andados por quadro da caminhada
 const CRISTAS = [1, 0.6, 0.35]; // força de cada crista da onda, da frente para trás
 const DIST_CRISTAS = 0.4; // blocos entre uma crista e outra
@@ -69,7 +69,8 @@ export class CenaJogo extends Phaser.Scene {
 
   preload() {
     this.load.image('mapa', 'assets/imagens/mapa-casa.png');
-    for (const nome of ['personagem', 'personagem-camisa', 'venda'])
+    const { corte, roupa, acessorio } = CONFIG.visual;
+    for (const nome of ['personagem', 'personagem-careca', 'personagem-camisa', 'venda', ...corte, ...roupa, ...acessorio].filter(Boolean))
       this.load.spritesheet(nome, `assets/sprites/${nome}.png`, { frameWidth: QUADRO, frameHeight: QUADRO });
   }
 
@@ -356,10 +357,14 @@ export class CenaJogo extends Phaser.Scene {
 
   // Camadas do boneco, de baixo para cima: folha e cor. O jogo e a prévia do lobby usam a mesma lista.
   private camadas(cor: number, visual: Visual, pegador: boolean): [string, number][] {
-    const camadas: [string, number][] = [['personagem', 0xffffff], ['personagem-camisa', cor]];
-    // A opção 0 é a cor original: usa o próprio desenho, sem pintar.
-    if (visual.cabelo) camadas.push(['cabelo', CONFIG.visual.cabelo[visual.cabelo]]);
-    if (pegador) camadas.push(visual.venda ? ['venda-cinza', CONFIG.visual.venda[visual.venda]] : ['venda', 0xffffff]);
+    const opcoes = CONFIG.visual;
+    const corte = opcoes.corte[visual.corte], roupa = opcoes.roupa[visual.roupa], acessorio = opcoes.acessorio[visual.acessorio];
+    const corCabelo = opcoes.cabelo[visual.cabelo], corAcessorio = opcoes.venda[visual.venda];
+    const camadas: [string, number][] = [[corte ? 'personagem-careca' : 'personagem', 0xffffff], [roupa || 'personagem-camisa', cor]];
+    // No cabelo e na venda originais, a cor 0 é a do próprio desenho: usa sem pintar.
+    if (corte) camadas.push([corte, corCabelo]);
+    else if (visual.cabelo) camadas.push(['cabelo', corCabelo]);
+    if (pegador) camadas.push(acessorio ? [acessorio, corAcessorio] : visual.venda ? ['venda-cinza', corAcessorio] : ['venda', 0xffffff]);
     return camadas;
   }
 

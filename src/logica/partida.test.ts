@@ -335,14 +335,14 @@ test('palma obrigatória: a contagem para com pegador perto e recomeça com o av
 test('visual: aceita só opções que existem, a qualquer hora, e a rede recusa lixo', () => {
   const { p, fugs } = partidaCom3();
   const [f] = fugs;
-  assert.deepEqual(f.visual, { cabelo: 0, venda: 0 });
-  assert.equal(p.mudarVisual(f.id, { cabelo: 2, venda: 1 }), true); // no meio da rodada
-  for (const ruim of [-1, 1.5, 999]) {
-    assert.equal(p.mudarVisual(f.id, { cabelo: ruim, venda: 0 }), false);
-    assert.equal(p.mudarVisual(f.id, { cabelo: 0, venda: ruim }), false);
-  }
-  assert.deepEqual(f.visual, { cabelo: 2, venda: 1 });
-  assert.equal(p.mudarVisual('ninguem', { cabelo: 0, venda: 0 }), false);
-  for (const visual of [undefined, null, 'x', { cabelo: 1 }, { cabelo: '1', venda: 0 }]) assert.equal(validarMsgCliente({ t: 'visual', visual }), null);
-  assert.deepEqual(validarMsgCliente({ t: 'visual', visual: { cabelo: 1, venda: 2, extra: 3 } }), { t: 'visual', visual: { cabelo: 1, venda: 2 } });
+  const padrao = { cabelo: 0, venda: 0, corte: 0, roupa: 0, acessorio: 0 };
+  const novo = { cabelo: 2, venda: 1, corte: 3, roupa: 1, acessorio: 3 };
+  assert.deepEqual(f.visual, padrao);
+  assert.equal(p.mudarVisual(f.id, novo), true); // no meio da rodada
+  for (const parte of Object.keys(padrao))
+    for (const ruim of [-1, 1.5, 999]) assert.equal(p.mudarVisual(f.id, { ...padrao, [parte]: ruim }), false);
+  assert.deepEqual(f.visual, novo);
+  assert.equal(p.mudarVisual('ninguem', padrao), false);
+  for (const visual of [undefined, null, 'x', { cabelo: 1, venda: 0 }, { ...padrao, roupa: '1' }]) assert.equal(validarMsgCliente({ t: 'visual', visual }), null);
+  assert.deepEqual(validarMsgCliente({ t: 'visual', visual: { ...novo, extra: 3 } }), { t: 'visual', visual: novo });
 });

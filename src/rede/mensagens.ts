@@ -1,5 +1,5 @@
 // Mensagens trocadas entre os jogadores e o dono da sala.
-import type { Visao, Evento, Fase, Visual } from '../logica/partida.ts';
+import { PARTES_VISUAL, criarVisual, type Visao, type Evento, type Fase, type Visual } from '../logica/partida.ts';
 
 export type MsgCliente =
   | { t: 'entrar'; nome: string; chave: string } // chave: segredo da aba, para reconectar no mesmo jogador
@@ -50,7 +50,7 @@ export function validarMsgCliente(d: unknown): MsgCliente | null {
       return num(m.cor) ? { t: 'cor', cor: m.cor as number } : null;
     case 'visual': {
       const v = (m.visual ?? {}) as Record<string, unknown>;
-      return num(v.cabelo) && num(v.venda) ? { t: 'visual', visual: { cabelo: v.cabelo as number, venda: v.venda as number } } : null;
+      return PARTES_VISUAL.every((p) => num(v[p])) ? { t: 'visual', visual: criarVisual((p) => v[p] as number) } : null;
     }
     case 'chat':
       return typeof m.texto === 'string' ? { t: 'chat', texto: m.texto.trim().slice(0, TAMANHO_CHAT) } : null;

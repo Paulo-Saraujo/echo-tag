@@ -50,9 +50,13 @@ export const CONFIG = {
   cores: [0xff4d4d, 0x4d7dff, 0xffe14d, 0x3dff8b, 0xff9a3d, 0xa06dff, 0x3de8ff, 0xff5ce1, 0xa8ff3d, 0xff8fb1],
 
   // Visual escolhido no lobby: cada jogador guarda a posição escolhida em cada lista. Só aparência; quem identifica o jogador é a camisa.
-  // São as cores do tom mais claro; os tons escuros saem da arte. A primeira de cada lista é a cor original do desenho.
   visual: {
+    // Cores do tom mais claro; os tons escuros saem da arte. A primeira de cada lista é a cor original do desenho.
     cabelo: [0xab6044, 0x565066, 0xf2cc62, 0xe8662c, 0xeeeef5, 0x5aa0ff, 0xff8ac8, 0x62d06a],
-    venda: [0xed3841, 0x4d8dff, 0x3fc45f, 0xa060f0, 0xff9838, 0xff80c0, 0xffdc50, 0xf0f0f5],
+    venda: [0xed3841, 0x4d8dff, 0x3fc45f, 0xa060f0, 0xff9838, 0xff80c0, 0xffdc50, 0xf0f0f5], // cor do acessório do pegador
+    // Formatos: folhas em public/assets/sprites. O primeiro, vazio, é o desenho original (cabelo do personagem, camiseta e venda).
+    corte: ['', 'cabelo-cacheado', 'cabelo-rabo', 'cabelo-espetado'],
+    roupa: ['', 'roupa-moletom', 'roupa-listrada', 'roupa-jaqueta'],
+    acessorio: ['', 'acessorio-oculos', 'acessorio-mascara', 'acessorio-balde'],
   },
 };
