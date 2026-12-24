@@ -1,7 +1,7 @@
 // A partida, do jeito que o dono da sala a enxerga: estado completo, regras e anti-trapaça.
 // Sem Phaser e sem rede. Quem chama entrega as mensagens dos jogadores e distribui visaoDe() e os eventos.
 import { CONFIG } from '../config.ts';
-import { moverComColisao, type Mapa } from './mapa.ts';
+import { direcao, moverComColisao, type Mapa } from './mapa.ts';
 import { lancarEco, jogadoresTocados, type ToqueJogador } from './eco.ts';
 import { jogadorVisivel } from './visao.ts';
 
@@ -16,10 +16,11 @@ export interface Jogador {
   teleporte: number; corrigir: boolean; // corrigir = o cliente precisa pular para a posição do dono da sala
   voltaAte: number; // caiu e tem até este instante para voltar; 0 = conectado
   botDir: { x: number; y: number; devagar: boolean; troca: number };
+  dir: number; // para onde está virado (ver direcao): o contorno no eco do pegador sai virado certo
 }
 
 export type Evento =
-  | { t: 'eco'; origem: string; ox: number; oy: number; cor: number; alcance: number; raios: number; palma: boolean; tocados: (ToqueJogador & { cor: number })[] }
+  | { t: 'eco'; origem: string; ox: number; oy: number; cor: number; alcance: number; raios: number; palma: boolean; tocados: (ToqueJogador & { cor: number; dir: number })[] }
   | { t: 'pego'; id: string; por: string }
   | { t: 'fim'; vencedor: 'pegadores' | 'fugitivos'; rodada: number; total: number; final: boolean; placar: Placar }
   | { t: 'chat'; nome: string; cor: number; texto: string }
@@ -66,7 +67,7 @@ export class Partida {
       id, nome, bot, cor: CONFIG.cores.find((c) => !usadas.has(c))!,
       papel: this.fase === 'lobby' ? 'fugitivo' : 'espectador', x: p.x, y: p.y, pontos: 0,
       congeladoAte: 0, proximaPalma: 0, andado: 0, inicioPasso: this.tempo, credito: 0, ultimoMov: this.tempo,
-      teleporte: 0, corrigir: true, voltaAte: 0, botDir: { x: 0, y: 0, devagar: false, troca: 0 },
+      teleporte: 0, corrigir: true, voltaAte: 0, botDir: { x: 0, y: 0, devagar: false, troca: 0 }, dir: 0,
     };
     this.jogadores.set(id, j);
     return j;
@@ -265,6 +266,7 @@ export class Partida {
 
   // moverComColisao exige passos menores que 1 bloco; divide pedidos maiores.
   private andar(j: Jogador, dx: number, dy: number) {
+    if (dx || dy) j.dir = direcao(dx, dy);
     const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.4));
     for (let i = 0; i < n; i++) {
       const m = moverComColisao(this.mapa, j.x, j.y, dx / n, dy / n, CONFIG.raioJogador);
@@ -290,7 +292,7 @@ export class Partida {
     const eco = lancarEco(this.mapa, origem.x, origem.y, alcance, raios, CONFIG.ricochetes);
     const alvos = [...this.jogadores.values()].filter((j) => j !== origem && j.papel !== 'espectador');
     const tocados = jogadoresTocados(eco, alvos, CONFIG.raioJogador)
-      .map((t) => ({ ...t, cor: this.jogadores.get(t.id)!.cor }));
+      .map((t) => ({ ...t, cor: this.jogadores.get(t.id)!.cor, dir: this.jogadores.get(t.id)!.dir }));
     this.eventos.push({ t: 'eco', origem: origem.id, ox: origem.x, oy: origem.y, cor: origem.cor, alcance, raios, palma, tocados });
   }
 
@@ -307,6 +309,7 @@ export class Partida {
       d.troca = 1 + this.aleatorio() * 2;
     }
     if (d.x === 0 && d.y === 0) return;
+    b.dir = direcao(d.x, d.y);
     const vel = b.papel === 'pegador' ? CONFIG.velPegador : d.devagar ? CONFIG.velDevagar : CONFIG.velCorrida;
     const m = moverComColisao(this.mapa, b.x, b.y, d.x * vel * dt, d.y * vel * dt, CONFIG.raioJogador);
     const andou = Math.hypot(m.x - b.x, m.y - b.y);

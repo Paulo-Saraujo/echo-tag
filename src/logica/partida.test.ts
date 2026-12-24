@@ -245,3 +245,19 @@ test('som: passo e palma do pegador chegam só aos fugitivos perto o bastante pa
   assert.equal(p.recebe(fugs[1].id, palma), false); // longe demais
   assert.equal(p.recebe(peg.id, palma), false); // o pegador ouve pelo eco
 });
+
+test('eco leva para onde o fugitivo tocado está virado, para o contorno sair certo', () => {
+  const { p, peg, fugs } = partidaCom3();
+  p.atualizar(CONFIG.congelamentoInicial + 0.1);
+  Object.assign(fugs[1], { x: peg.x, y: peg.y + 2 });
+  andar(p, fugs[1].id, -1, 0, CONFIG.velDevagar, 0.2, true); // vira para a esquerda sem fazer barulho
+  Object.assign(fugs[0], { x: peg.x + 2, y: peg.y });
+  Object.assign(fugs[1], { x: peg.x - 2, y: peg.y });
+  p.tirarEventos();
+  p.palma(peg.id);
+  const eco = p.tirarEventos().find((e) => e.t === 'eco');
+  assert.ok(eco && eco.t === 'eco');
+  const dirDe = (id: string) => eco.tocados.find((t) => t.id === id)?.dir;
+  assert.equal(dirDe(fugs[1].id), 1); // esquerda
+  assert.equal(dirDe(fugs[0].id), 0); // nunca andou: de frente
+});

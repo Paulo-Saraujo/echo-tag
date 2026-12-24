@@ -3,7 +3,7 @@
 import type { Mapa } from './mapa.ts';
 
 export interface Segmento { x1: number; y1: number; x2: number; y2: number; dist0: number }
-export interface ToqueParede { x: number; y: number; vertical: boolean; dist: number } // vertical = face de parede em pé (normal no eixo x)
+export interface ToqueParede { x: number; y: number; vertical: boolean; dist: number; cx: number; cy: number } // vertical = face de parede em pé (normal no eixo x); cx, cy = bloco atingido
 export interface Eco { segmentos: Segmento[]; toques: ToqueParede[] }
 export interface Alvo { id: string; x: number; y: number }
 export interface ToqueJogador { id: string; x: number; y: number; dist: number }
@@ -28,8 +28,8 @@ function tracar(mapa: Mapa, x: number, y: number, dx: number, dy: number, max: n
     } else {
       t = maxY; cy += passoY; maxY += deltaY; vertical = false;
     }
-    if (t > max) return { x: x + dx * max, y: y + dy * max, t: max, bateu: false, vertical };
-    if (mapa.solido(cx, cy)) return { x: x + dx * t, y: y + dy * t, t, bateu: true, vertical };
+    if (t > max) return { x: x + dx * max, y: y + dy * max, t: max, bateu: false, vertical, cx, cy };
+    if (mapa.solido(cx, cy)) return { x: x + dx * t, y: y + dy * t, t, bateu: true, vertical, cx, cy };
   }
 }
 
@@ -47,7 +47,7 @@ export function lancarEco(mapa: Mapa, ox: number, oy: number, alcance: number, n
       eco.segmentos.push({ x1: x, y1: y, x2: r.x, y2: r.y, dist0: percorrido });
       percorrido += r.t;
       if (!r.bateu) break;
-      eco.toques.push({ x: r.x, y: r.y, vertical: r.vertical, dist: percorrido });
+      eco.toques.push({ x: r.x, y: r.y, vertical: r.vertical, dist: percorrido, cx: r.cx, cy: r.cy });
       if (r.vertical) dx = -dx; else dy = -dy;
       x = r.x + dx * EPS; // afasta da parede para o próximo trecho não bater no mesmo lugar
       y = r.y + dy * EPS;

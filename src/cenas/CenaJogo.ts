@@ -4,7 +4,7 @@ import Phaser from 'phaser';
 import { CONFIG } from '../config.ts';
 import { TEXTOS } from '../textos.ts';
 import { PLANTA } from '../logica/planta.ts';
-import { criarMapa, moverComColisao, type Mapa } from '../logica/mapa.ts';
+import { criarMapa, moverComColisao, pecasDeMovel, type Mapa } from '../logica/mapa.ts';
 import { lancarEco, type Eco } from '../logica/eco.ts';
 import { celulaVisivel, jogadorVisivel } from '../logica/visao.ts';
 import { tocar, type Som } from '../som.ts';
@@ -24,6 +24,7 @@ const R = CONFIG.raioJogador;
 const QUADRO = 256; // cada quadro das folhas do GPT: 32 pixels de arte em blocos de 8x8
 const ESCALA_BONECO = T / QUADRO; // reduz 8x: um pixel de arte vira um pixel do jogo
 const PASSO_ANIMACAO = 0.35; // blocos andados por quadro da caminhada
+const TRACO_ESCURO = 24; // brilho abaixo do qual um pixel da arte do mapa é traço de contorno
 
 export class CenaJogo extends Phaser.Scene {
   private mapa!: Mapa;
@@ -48,6 +49,11 @@ export class CenaJogo extends Phaser.Scene {
   private batidas: Batida[] = [];
   private aviso = { texto: '', ate: 0 };
   private fundo!: Phaser.GameObjects.Image;
+  private pecas!: ReturnType<typeof pecasDeMovel>;
+  private contornosMovel: (Phaser.GameObjects.Image | undefined)[] = []; // um por peça de móvel
+  private brilhoPeca: number[] = [];
+  private fantasmas: Phaser.GameObjects.Sprite[] = []; // contornos de jogador na tela do pegador
+  private nFantasmas = 0;
   private g!: Phaser.GameObjects.Graphics;
   private hud!: Phaser.GameObjects.Text;
   private textoAviso!: Phaser.GameObjects.Text;
@@ -69,6 +75,10 @@ export class CenaJogo extends Phaser.Scene {
     // A arte do mapa segue a planta (a colisão); ela é 1536x1024 e o mundo 60x40 blocos, então amplia 1,25x.
     this.textures.get('mapa').setFilter(Phaser.Textures.FilterMode.LINEAR); // ampliação fracionada fica mais limpa suavizada
     this.fundo = this.add.image(0, 0, 'mapa').setOrigin(0).setDisplaySize(this.mapa.largura * T, this.mapa.altura * T);
+    this.pecas = pecasDeMovel(this.mapa);
+    this.brilhoPeca = new Array(this.pecas.total).fill(0);
+    this.criarContornosMoveis();
+    this.criarContornoBoneco();
     this.g = this.add.graphics();
     this.hud = this.add.text(8, 6, '', { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' })
       .setScrollFactor(0).setDepth(10);
@@ -153,6 +163,7 @@ export class CenaJogo extends Phaser.Scene {
     this.alvoCamera.x = this.eu.x * T;
     this.alvoCamera.y = this.eu.y * T;
     this.desenhar();
+    this.mostrarContornos();
   }
 
   private limpar() {
@@ -246,6 +257,8 @@ export class CenaJogo extends Phaser.Scene {
   private desenhar() {
     const g = this.g;
     g.clear();
+    this.nFantasmas = 0;
+    this.brilhoPeca.fill(0);
     const v = this.visao;
     const comNome = new Set<string>();
     const comBoneco = new Set<string>();
@@ -280,8 +293,7 @@ export class CenaJogo extends Phaser.Scene {
       // O dono já filtra; a checagem aqui usa a posição atual, que anda na frente da do dono.
       if (v.eu.papel === 'fugitivo' && !jogadorVisivel(this.mapa, this.eu.x, this.eu.y, e.x, e.y)) continue;
       if (pegador) {
-        g.lineStyle(1, o.cor, 0.5);
-        g.strokeCircle(e.x * T, e.y * T, R * T);
+        this.contorno(e.x, e.y, this.quadroDe(o.id, e.x, e.y), o.cor, 0.5);
       } else {
         this.desenharBoneco(o.id, e.x, e.y, o.cor, o.papel === 'pegador');
         comBoneco.add(o.id);
@@ -291,8 +303,7 @@ export class CenaJogo extends Phaser.Scene {
     }
     const minhaCor = this.lobby?.jogadores.find((j) => j.id === this.lobby?.voce)?.cor ?? 0xffffff;
     if (pegador) {
-      g.lineStyle(1, minhaCor, 0.4);
-      g.strokeCircle(this.eu.x * T, this.eu.y * T, R * T);
+      this.contorno(this.eu.x, this.eu.y, this.quadroDe('eu', this.eu.x, this.eu.y), minhaCor, 0.4);
     } else if (v.eu.papel === 'fugitivo') {
       this.desenharBoneco('eu', this.eu.x, this.eu.y, minhaCor, false);
       comBoneco.add('eu');
@@ -349,6 +360,94 @@ export class CenaJogo extends Phaser.Scene {
     return p.linha * 4 + (Math.floor(p.andado / PASSO_ANIMACAO) % 4);
   }
 
+  // Contorno de jogador na tela do pegador, na cor dele.
+  private contorno(x: number, y: number, quadro: number, cor: number, alfa: number) {
+    let s = this.fantasmas[this.nFantasmas];
+    if (!s) this.fantasmas.push((s = this.add.sprite(0, 0, 'contorno').setDepth(2)));
+    this.nFantasmas++;
+    s.setPosition(x * T, y * T).setFrame(quadro).setTint(cor).setAlpha(alfa).setVisible(true);
+  }
+
+  private mostrarContornos() {
+    this.contornosMovel.forEach((c, p) => c?.setVisible(this.brilhoPeca[p] > 0).setAlpha(this.brilhoPeca[p]));
+    for (let i = this.nFantasmas; i < this.fantasmas.length; i++) this.fantasmas[i].setVisible(false);
+  }
+
+  // Contorno dos móveis tirado da própria arte do mapa: os traços escuros dentro e em volta dos blocos de cada peça,
+  // menos a beirada das paredes (a parede pintada invade um pouco o bloco vizinho). Roda uma vez, ao abrir o jogo.
+  private criarContornosMoveis() {
+    const img = this.textures.get('mapa').getSourceImage() as HTMLImageElement;
+    const W = img.width, H = img.height, s = W / this.mapa.largura; // pixels da arte por bloco
+    const tela = document.createElement('canvas');
+    tela.width = W;
+    tela.height = H;
+    const ctx = tela.getContext('2d', { willReadFrequently: true })!;
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    const pontos: number[][] = Array.from({ length: this.pecas.total }, () => []);
+    const distCelula = (cx: number, cy: number, fx: number, fy: number) =>
+      Math.hypot(Math.max(cx - fx, 0, fx - cx - 1), Math.max(cy - fy, 0, fy - cy - 1));
+    for (let py = 0; py < H; py++)
+      for (let px = 0; px < W; px++) {
+        const i = (py * W + px) * 4;
+        if (0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2] >= TRACO_ESCURO) continue;
+        const fx = px / s, fy = py / s, tx = Math.floor(fx), ty = Math.floor(fy);
+        let peca = -1, melhor = Infinity, parede = false;
+        for (let j = -1; j <= 1; j++)
+          for (let k = -1; k <= 1; k++) {
+            const dist = distCelula(tx + k, ty + j, fx, fy);
+            if (this.mapa.celula(tx + k, ty + j) === '#' && dist < 0.25) parede = true;
+            const p = this.pecas.peca(tx + k, ty + j);
+            if (p >= 0 && dist < melhor) [peca, melhor] = [p, dist];
+          }
+        if (peca >= 0 && !parede) pontos[peca].push(px, py);
+      }
+    const escala = T / s;
+    pontos.forEach((pts, p) => {
+      if (!pts.length) return; // sem traço achado: essa peça continua acendendo pelos trechos, como parede
+      let x0 = Infinity, y0 = Infinity, x1 = 0, y1 = 0;
+      for (let i = 0; i < pts.length; i += 2) {
+        x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]);
+        y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]);
+      }
+      const c = document.createElement('canvas');
+      c.width = x1 - x0 + 1;
+      c.height = y1 - y0 + 1;
+      const cc = c.getContext('2d')!;
+      const dados = cc.createImageData(c.width, c.height);
+      for (let i = 0; i < pts.length; i += 2) dados.data.fill(255, ((pts[i + 1] - y0) * c.width + pts[i] - x0) * 4, ((pts[i + 1] - y0) * c.width + pts[i] - x0) * 4 + 4);
+      cc.putImageData(dados, 0, 0);
+      this.textures.addCanvas(`movel-${p}`, c)!.setFilter(Phaser.Textures.FilterMode.LINEAR);
+      this.contornosMovel[p] = this.add.image(x0 * escala, y0 * escala, `movel-${p}`).setOrigin(0).setScale(escala).setDepth(1).setVisible(false);
+    });
+  }
+
+  // Contorno do personagem (a borda de cada quadro, por dentro e por fora: 2 pixels, para combinar com o traço dos móveis),
+  // em branco, para pintar na cor de cada jogador.
+  private criarContornoBoneco() {
+    const img = this.textures.get('personagem').getSourceImage() as HTMLImageElement;
+    const L = 4 * T; // folha reduzida 8x: 4 quadros de 32 por lado
+    const c = document.createElement('canvas');
+    c.width = c.height = L;
+    const ctx = c.getContext('2d', { willReadFrequently: true })!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, 0, 0, L, L);
+    const d = ctx.getImageData(0, 0, L, L).data;
+    const opaco = (x: number, y: number, qx: number, qy: number) =>
+      Math.floor(x / T) === qx && Math.floor(y / T) === qy && x >= 0 && y >= 0 && d[(y * L + x) * 4 + 3] > 128;
+    const saida = ctx.createImageData(L, L);
+    for (let y = 0; y < L; y++)
+      for (let x = 0; x < L; x++) {
+        const qx = Math.floor(x / T), qy = Math.floor(y / T);
+        const dentro = opaco(x, y, qx, qy);
+        if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => opaco(x + a, y + b, qx, qy) !== dentro))
+          saida.data.fill(255, (y * L + x) * 4, (y * L + x) * 4 + 4);
+      }
+    ctx.putImageData(saida, 0, 0);
+    const tex = this.textures.addCanvas('contorno', c)!;
+    for (let q = 0; q < 16; q++) tex.add(q, 0, (q % 4) * T, Math.floor(q / 4) * T, T, T);
+  }
+
   private nome(id: string, texto: string, x: number, y: number, alfa: number) {
     let t = this.nomes.get(id);
     if (!t) {
@@ -389,6 +488,11 @@ export class CenaJogo extends Phaser.Scene {
     for (const t of e.eco.toques) {
       const a = brilho(t.dist);
       if (a <= 0) continue;
+      const p = this.pecas.peca(t.cx, t.cy);
+      if (this.contornosMovel[p]) { // móvel: acende o contorno da peça inteira, não só o trecho
+        this.brilhoPeca[p] = Math.max(this.brilhoPeca[p], a);
+        continue;
+      }
       g.lineStyle(2, 0xffffff, a);
       if (t.vertical) g.lineBetween(t.x * T, (t.y - h) * T, t.x * T, (t.y + h) * T);
       else g.lineBetween((t.x - h) * T, t.y * T, (t.x + h) * T, t.y * T);
@@ -396,9 +500,7 @@ export class CenaJogo extends Phaser.Scene {
 
     for (const t of e.tocados) {
       const a = brilho(t.dist);
-      if (a <= 0) continue;
-      g.fillStyle(t.cor, a);
-      g.fillCircle(t.x * T, t.y * T, R * T);
+      if (a > 0) this.contorno(t.x, t.y, t.dir * 4 + 1, t.cor, a); // parado, virado para onde andava
     }
 
     const origem = 1 - idade / 0.4;

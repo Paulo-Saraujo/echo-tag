@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { criarMapa, moverComColisao } from './mapa.ts';
+import { criarMapa, direcao, moverComColisao, pecasDeMovel } from './mapa.ts';
 import { lancarEco, jogadoresTocados } from './eco.ts';
 import { PLANTA } from './planta.ts';
 import { celulaVisivel, jogadorVisivel } from './visao.ts';
@@ -75,4 +75,17 @@ test('linha de visão: parede tapa, móvel não; a face da parede aparece', () =
   // Pela porta (x 6..7 na linha 13) o quarto A enxerga o corredor; longe demais, não.
   assert.equal(jogadorVisivel(casa, 6.5, 10.5, 6.5, 15.5), true);
   assert.equal(jogadorVisivel(casa, 1.5, 15.5, 1.5 + 13, 15.5), false);
+});
+
+test('móveis: blocos encostados viram uma peça só, e o eco diz qual bloco atingiu', () => {
+  const m = criarMapa(['#######', '#mm..m#', '#.m...#', '#....m#', '#######']);
+  const { peca, total } = pecasDeMovel(m);
+  assert.equal(total, 3); // (1,1)+(2,1)+(2,2) juntos; (5,1) e (5,3) separados (só na diagonal não vale)
+  assert.equal(peca(1, 1), peca(2, 2));
+  assert.notEqual(peca(5, 1), peca(5, 3));
+  assert.equal(peca(3, 1), -1);
+  assert.equal(peca(0, 0), -1);
+  const { toques } = lancarEco(m, 4.5, 1.5, 10, 4, 0); // raio para a direita bate no móvel (5,1)
+  assert.deepEqual([toques[0].cx, toques[0].cy], [5, 1]);
+  assert.deepEqual([direcao(0, 1), direcao(-1, 0.2), direcao(1, 0), direcao(0.3, -1)], [0, 1, 2, 3]);
 });
