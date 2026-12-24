@@ -8,7 +8,10 @@
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, sans-serif; color: #fff; }
     #ui { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); z-index: 10; }
     #ui[hidden] { display: none; }
+    #ui.titulo { background: #000 url(/assets/imagens/titulo.png) center / cover; image-rendering: pixelated; }
     .painel { background: #15161f; border: 1px solid #3a3d52; border-radius: 10px; padding: 24px 28px; width: min(340px, 90vw); display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; max-height: 94vh; overflow-y: auto; }
+    .titulo .painel { background: none; border-color: transparent; text-shadow: 0 1px 3px #000, 0 0 6px #000; } /* sem painel: a arte já é escura no meio */
+    .titulo .painel button { text-shadow: none; }
     .painel.largo { width: min(720px, 94vw); flex-direction: row; flex-wrap: wrap; gap: 24px; }
     .coluna, .chat { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .coluna { flex: 1 1 280px; }
@@ -17,11 +20,17 @@
     .painel .mensagens li { align-items: baseline; font-size: 14px; }
     .mensagens span { overflow-wrap: anywhere; }
     .chat input { flex: 1; }
+    .visual { display: flex; flex-direction: column; gap: 8px; }
+    .previas { display: flex; justify-content: center; gap: 24px; background: #0d0e14; border: 1px solid #3a3d52; border-radius: 6px; padding: 6px; }
+    .previas canvas { width: 96px; height: 96px; image-rendering: pixelated; }
+    .opcao { display: flex; align-items: center; gap: 10px; }
+    .opcao > span { flex: none; width: 52px; color: #9aa0b4; font-size: 14px; }
     .paleta { display: flex; flex-wrap: wrap; gap: 6px; }
     .painel button.amostra { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 3px solid transparent; }
     .painel button.amostra[aria-pressed="true"] { border-color: #fff; }
     .painel button.amostra:disabled { opacity: 0.15; }
     .painel h1 { margin: 0; letter-spacing: 4px; text-align: center; }
+    .painel h1 img { display: block; width: 100%; height: auto; max-height: 32vh; object-fit: contain; image-rendering: auto; }
     .painel h2, .painel h3 { margin: 4px 0 0; }
     .painel .sub { margin: 0 0 8px; text-align: center; color: #9aa0b4; }
     .painel input { padding: 9px 10px; border-radius: 6px; border: 1px solid #3a3d52; background: #0d0e14; color: #fff; font-size: 15px; min-width: 0; }

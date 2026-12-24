@@ -62,7 +62,7 @@ export async function criarSala(nome: string, treino: boolean): Promise<Conexao>
     else remotos.get(id)?.send(msg);
   };
   const avisarLobby = () => {
-    const jogadores = [...partida.jogadores.values()].map(({ id, nome, cor, bot }) => ({ id, nome, cor, bot }));
+    const jogadores = [...partida.jogadores.values()].map(({ id, nome, cor, bot, visual }) => ({ id, nome, cor, bot, visual }));
     for (const j of partida.jogadores.values()) {
       if (j.bot) continue;
       const info: InfoLobby = { t: 'lobby', codigo, dono: DONO, voce: j.id, fase: partida.fase, treino, rodadas: partida.totalRodadas, jogadores };
@@ -81,6 +81,7 @@ export async function criarSala(nome: string, treino: boolean): Promise<Conexao>
       case 'bot': if (id === DONO && partida.fase === 'lobby' && adicionarBot()) avisarLobby(); break;
       case 'rodadas': if (id === DONO) { partida.definirRodadas(msg.n); avisarLobby(); } break;
       case 'cor': if (partida.escolherCor(id, msg.cor)) avisarLobby(); break;
+      case 'visual': if (partida.mudarVisual(id, msg.visual)) avisarLobby(); break;
       case 'chat': partida.falar(id, msg.texto); break;
       case 'sair': if (id !== DONO) { remotos.delete(id); partida.sair(id); avisarLobby(); } break;
     }

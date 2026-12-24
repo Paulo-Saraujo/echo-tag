@@ -12,7 +12,10 @@ export const CONFIG = {
   // distancia = quanto andar entre um passo e outro; alcance e raios = tamanho da onda
   passoCorrida: { distancia: 1.1, alcance: 7, raios: 48 },
   passoDevagar: { distancia: 2.2, alcance: 2.5, raios: 24 },
-  palma: { recarga: 8, alcance: 4, raios: 72 },
+  palma: { recarga: 8, alcance: 4, raios: 72, brilho: 2.5 }, // brilho: segundos que móveis e paredes ficam acesos, para dar tempo de memorizar
+  // Fugitivo que não se afasta mais que raio em limite segundos bate palma sem querer; os últimos aviso segundos têm contagem na tela.
+  // Com um pegador a até pausa blocos (mesmo atrás da parede) o tempo não corre, para ninguém ficar de tocaia esperando a palma.
+  parado: { raio: 4, limite: 20, aviso: 5, pausa: 8, alcance: 10, raios: 96 },
   ricochetes: 2,
 
   velSom: 12, // velocidade visual da frente da onda
@@ -45,4 +48,11 @@ export const CONFIG = {
 
   // Paleta fixa dos 10 jogadores: distintas entre si e do branco do cenário.
   cores: [0xff4d4d, 0x4d7dff, 0xffe14d, 0x3dff8b, 0xff9a3d, 0xa06dff, 0x3de8ff, 0xff5ce1, 0xa8ff3d, 0xff8fb1],
+
+  // Visual escolhido no lobby: cada jogador guarda a posição escolhida em cada lista. Só aparência; quem identifica o jogador é a camisa.
+  // São as cores do tom mais claro; os tons escuros saem da arte. A primeira de cada lista é a cor original do desenho.
+  visual: {
+    cabelo: [0xab6044, 0x565066, 0xf2cc62, 0xe8662c, 0xeeeef5, 0x5aa0ff, 0xff8ac8, 0x62d06a],
+    venda: [0xed3841, 0x4d8dff, 0x3fc45f, 0xa060f0, 0xff9838, 0xff80c0, 0xffdc50, 0xf0f0f5],
+  },
 };

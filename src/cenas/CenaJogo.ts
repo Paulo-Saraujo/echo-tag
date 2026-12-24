@@ -8,21 +8,22 @@ import { criarMapa, moverComColisao, pecasDeMovel, type Mapa } from '../logica/m
 import { frenteDaOnda, lancarEco, type Eco } from '../logica/eco.ts';
 import { celulaVisivel, jogadorVisivel } from '../logica/visao.ts';
 import { tocar, type Som } from '../som.ts';
-import type { Visao, Evento } from '../logica/partida.ts';
+import type { Visao, Visual, Evento } from '../logica/partida.ts';
 import type { Conexao } from '../rede/sala.ts';
 import type { MsgServidor, InfoLobby } from '../rede/mensagens.ts';
 
 type EventoEco = Extract<Evento, { t: 'eco' }>;
-interface EcoVivo { eco: Eco; evento: EventoEco; criado: number; fim: number }
+interface EcoVivo { eco: Eco; evento: EventoEco; doPegador: boolean; brilhoCenario: number; criado: number; fim: number }
 interface Onda { eco: Eco; alcance: number; cor: number; alfa: number; criado: number }
 interface Batida { x: number; y: number; vertical: boolean; criado: number }
 interface Pose { x: number; y: number; linha: number; andado: number }
-interface Boneco { corpo: Phaser.GameObjects.Sprite; camisa: Phaser.GameObjects.Sprite; venda: Phaser.GameObjects.Sprite }
 
 const T = CONFIG.tile;
 const R = CONFIG.raioJogador;
 const QUADRO = 256; // cada quadro das folhas do GPT: 32 pixels de arte em blocos de 8x8
-const ESCALA_BONECO = T / QUADRO; // reduz 8x: um pixel de arte vira um pixel do jogo
+const N_CAMADAS = 4; // ver camadas()
+const CORES_CABELO = [0x3b2020, 0x593026, 0x804232, 0xab6044]; // cores da folha do personagem que só o cabelo usa
+const VISUAL_PADRAO: Visual = { cabelo: 0, venda: 0 };
 const PASSO_ANIMACAO = 0.35; // blocos andados por quadro da caminhada
 const CRISTAS = [1, 0.6, 0.35]; // força de cada crista da onda, da frente para trás
 const DIST_CRISTAS = 0.4; // blocos entre uma crista e outra
@@ -44,7 +45,7 @@ export class CenaJogo extends Phaser.Scene {
   private dt = 1 / 60;
   private exibidos = new Map<string, { x: number; y: number }>(); // posições suavizadas dos outros
   private nomes = new Map<string, Phaser.GameObjects.Text>();
-  private bonecos = new Map<string, Boneco>();
+  private bonecos = new Map<string, Phaser.GameObjects.Sprite[]>(); // um sprite por camada
   private poses = new Map<string, Pose>();
   private ecos: EcoVivo[] = [];
   private ondas: Onda[] = [];
@@ -81,6 +82,8 @@ export class CenaJogo extends Phaser.Scene {
     this.brilhoPeca = new Array(this.pecas.total).fill(0);
     this.criarContornosMoveis();
     this.criarContornoBoneco();
+    this.criarFolhaCinza('cabelo', 'personagem', CORES_CABELO);
+    this.criarFolhaCinza('venda-cinza', 'venda');
     this.g = this.add.graphics();
     this.hud = this.add.text(8, 6, '', { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' })
       .setScrollFactor(0).setDepth(10);
@@ -133,7 +136,13 @@ export class CenaJogo extends Phaser.Scene {
           this.ouvir(msg.palma ? 'palma' : 'passo', msg.ox, msg.oy, msg.palma ? 1 : msg.alcance / CONFIG.passoCorrida.alcance);
         }
         break;
-      case 'som': this.ouvir(msg.tipo, msg.x, msg.y, 1); break; // só chega ao fugitivo, e só se estiver perto
+      case 'som': // só chega ao fugitivo, e só se estiver perto
+        this.ouvir(msg.tipo, msg.x, msg.y, 1);
+        if (msg.de) { // a própria palma obrigatória, por ter ficado parado
+          this.soltarOnda(msg.x, msg.y, CONFIG.parado.alcance, this.minhaCor(), 1);
+          this.avisar(TEXTOS.palmaObrigatoria, 2);
+        }
+        break;
       case 'pego': this.avisar(msg.id === this.lobby?.voce ? TEXTOS.vocePego : TEXTOS.foiPego(this.nomeDe(msg.id)), 2.5); break;
       case 'fim': this.aviso.ate = 0; break; // o placar (HTML) mostra o resultado
     }
@@ -241,9 +250,11 @@ export class CenaJogo extends Phaser.Scene {
   }
 
   private adicionarEco(e: EventoEco) {
+    const doPegador = e.origem === this.lobby?.voce || this.exibidos.has(e.origem); // o pegador só tem na tela a si e aos aliados
+    const brilhoCenario = doPegador ? CONFIG.palma.brilho : CONFIG.brilhoDuracao;
     this.ecos.push({
       eco: lancarEco(this.mapa, e.ox, e.oy, e.alcance, e.raios, CONFIG.ricochetes),
-      evento: e, criado: this.agora, fim: this.agora + e.alcance / CONFIG.velSom + CONFIG.brilhoDuracao,
+      evento: e, doPegador, brilhoCenario, criado: this.agora, fim: this.agora + e.alcance / CONFIG.velSom + brilhoCenario,
     });
     this.soltarOnda(e.ox, e.oy, e.alcance, e.cor, 1);
   }
@@ -260,6 +271,10 @@ export class CenaJogo extends Phaser.Scene {
     this.aviso = { texto, ate: this.agora + segundos };
   }
 
+  private visualDe(id: string | undefined) {
+    return this.lobby?.jogadores.find((j) => j.id === id)?.visual ?? VISUAL_PADRAO;
+  }
+
   private nomeDe(id: string) {
     return this.lobby?.jogadores.find((j) => j.id === id)?.nome ?? '?';
   }
@@ -272,7 +287,8 @@ export class CenaJogo extends Phaser.Scene {
     const v = this.visao;
     const comNome = new Set<string>();
     const comBoneco = new Set<string>();
-    this.textoAviso.setVisible(this.agora < this.aviso.ate).setText(this.aviso.texto);
+    const parado = v?.eu.parado ?? 0;
+    this.textoAviso.setVisible(parado > 0 || this.agora < this.aviso.ate).setText(parado > 0 ? TEXTOS.mudeDeLugar(parado) : this.aviso.texto);
     if (!v || v.fase === 'lobby') {
       this.hud.setText('');
       this.esconderNomesFora(comNome);
@@ -300,17 +316,18 @@ export class CenaJogo extends Phaser.Scene {
       if (pegador) {
         this.contorno(e.x, e.y, this.quadroDe(o.id, e.x, e.y), o.cor, 0.5);
       } else {
-        this.desenharBoneco(o.id, e.x, e.y, o.cor, o.papel === 'pegador');
+        this.desenharBoneco(o.id, e.x, e.y, this.camadas(o.cor, this.visualDe(o.id), o.papel === 'pegador'));
         comBoneco.add(o.id);
       }
-      this.nome(o.id, o.nome, e.x, e.y, pegador ? 0.5 : 1);
+      // Nome em vermelho para quem foge: a venda pode ter a cor do cabelo e passar despercebida.
+      this.nome(o.id, o.nome, e.x, e.y, pegador ? 0.5 : 1, !pegador && o.papel === 'pegador' ? 0xff6b6b : 0xffffff);
       comNome.add(o.id);
     }
     const minhaCor = this.minhaCor();
     if (pegador) {
       this.contorno(this.eu.x, this.eu.y, this.quadroDe('eu', this.eu.x, this.eu.y), minhaCor, 0.4);
     } else if (v.eu.papel === 'fugitivo') {
-      this.desenharBoneco('eu', this.eu.x, this.eu.y, minhaCor, false);
+      this.desenharBoneco('eu', this.eu.x, this.eu.y, this.camadas(minhaCor, this.visualDe(this.lobby?.voce), false));
       comBoneco.add('eu');
     }
     this.esconderNomesFora(comNome);
@@ -337,18 +354,46 @@ export class CenaJogo extends Phaser.Scene {
         if (!celulaVisivel(this.mapa, this.eu.x, this.eu.y, tx, ty)) this.g.fillRect(tx * T, ty * T, T, T);
   }
 
-  // Personagem do GPT: corpo, camisa pintada na cor do jogador e, no pegador, a venda por cima.
-  private desenharBoneco(id: string, x: number, y: number, cor: number, venda: boolean) {
+  // Camadas do boneco, de baixo para cima: folha e cor. O jogo e a prévia do lobby usam a mesma lista.
+  private camadas(cor: number, visual: Visual, pegador: boolean): [string, number][] {
+    const camadas: [string, number][] = [['personagem', 0xffffff], ['personagem-camisa', cor]];
+    // A opção 0 é a cor original: usa o próprio desenho, sem pintar.
+    if (visual.cabelo) camadas.push(['cabelo', CONFIG.visual.cabelo[visual.cabelo]]);
+    if (pegador) camadas.push(visual.venda ? ['venda-cinza', CONFIG.visual.venda[visual.venda]] : ['venda', 0xffffff]);
+    return camadas;
+  }
+
+  private desenharBoneco(id: string, x: number, y: number, camadas: [string, number][]) {
     let b = this.bonecos.get(id);
-    if (!b) {
-      const sprite = (folha: string) => this.add.sprite(0, 0, folha).setScale(ESCALA_BONECO).setDepth(2);
-      b = { corpo: sprite('personagem'), camisa: sprite('personagem-camisa'), venda: sprite('venda') };
-      this.bonecos.set(id, b);
-    }
+    if (!b) this.bonecos.set(id, (b = Array.from({ length: N_CAMADAS }, () => this.add.sprite(0, 0, 'personagem').setDepth(2))));
     const quadro = this.quadroDe(id, x, y);
-    for (const s of [b.corpo, b.camisa, b.venda]) s.setPosition(x * T, y * T).setFrame(quadro).setVisible(true);
-    b.camisa.setTint(cor);
-    b.venda.setVisible(venda);
+    b.forEach((s, i) => {
+      s.setVisible(i < camadas.length);
+      if (i >= camadas.length) return;
+      const [folha, cor] = camadas[i];
+      s.setTexture(folha, quadro).setScale(T / s.frame.width).setPosition(x * T, y * T).setTint(cor);
+    });
+  }
+
+  // Boneco parado de frente num canvas comum, para a prévia do lobby.
+  retrato(cor: number, visual: Visual, pegador: boolean) {
+    const novo = () => Object.assign(document.createElement('canvas'), { width: T, height: T });
+    const saida = novo();
+    for (const [folha, tinta] of this.camadas(cor, visual, pegador)) {
+      const f = this.textures.getFrame(folha, 1)!;
+      const c = novo();
+      const ctx = c.getContext('2d')!;
+      ctx.imageSmoothingEnabled = false;
+      const desenhar = () => ctx.drawImage(f.source.image as CanvasImageSource, f.cutX, f.cutY, f.cutWidth, f.cutHeight, 0, 0, T, T);
+      desenhar();
+      ctx.globalCompositeOperation = 'multiply'; // o mesmo que setTint
+      ctx.fillStyle = `#${tinta.toString(16).padStart(6, '0')}`;
+      ctx.fillRect(0, 0, T, T);
+      ctx.globalCompositeOperation = 'destination-in'; // multiply também pinta o fundo; recorta de volta
+      desenhar();
+      saida.getContext('2d')!.drawImage(c, 0, 0);
+    }
+    return saida;
   }
 
   // Direção pela última passada (linhas da folha: baixo, esquerda, direita, cima) e quadro pela distância andada.
@@ -448,14 +493,7 @@ export class CenaJogo extends Phaser.Scene {
   // Contorno do personagem (a borda de cada quadro, por dentro e por fora: 2 pixels, para combinar com o traço dos móveis),
   // em branco, para pintar na cor de cada jogador.
   private criarContornoBoneco() {
-    const img = this.textures.get('personagem').getSourceImage() as HTMLImageElement;
-    const L = 4 * T; // folha reduzida 8x: 4 quadros de 32 por lado
-    const c = document.createElement('canvas');
-    c.width = c.height = L;
-    const ctx = c.getContext('2d', { willReadFrequently: true })!;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(img, 0, 0, L, L);
-    const d = ctx.getImageData(0, 0, L, L).data;
+    const { ctx, d, L } = this.reduzirFolha('personagem');
     const opaco = (x: number, y: number, qx: number, qy: number) =>
       Math.floor(x / T) === qx && Math.floor(y / T) === qy && x >= 0 && y >= 0 && d[(y * L + x) * 4 + 3] > 128;
     const saida = ctx.createImageData(L, L);
@@ -466,18 +504,49 @@ export class CenaJogo extends Phaser.Scene {
         if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => opaco(x + a, y + b, qx, qy) !== dentro))
           saida.data.fill(255, (y * L + x) * 4, (y * L + x) * 4 + 4);
       }
-    ctx.putImageData(saida, 0, 0);
-    const tex = this.textures.addCanvas('contorno', c)!;
+    this.registrarFolha('contorno', ctx, saida);
+  }
+
+  // Folha em tons de cinza, com o tom mais claro em branco, para o jogo pintar com setTint. Com cores, só esses pixels entram.
+  private criarFolhaCinza(nome: string, origem: string, cores?: number[]) {
+    const { ctx, d, L } = this.reduzirFolha(origem);
+    const saida = ctx.createImageData(L, L);
+    const tons = new Map<number, number>(); // pixel -> brilho
+    for (let i = 0; i < d.length; i += 4)
+      if (d[i + 3] > 128 && (!cores || cores.includes((d[i] << 16) | (d[i + 1] << 8) | d[i + 2])))
+        tons.set(i, 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]);
+    let maximo = 1;
+    for (const t of tons.values()) maximo = Math.max(maximo, t);
+    for (const [i, t] of tons) {
+      saida.data.fill((t / maximo) ** 0.6 * 255, i, i + 3); // clareia os tons médios: a arte é escura, e as cores claras sairiam sujas
+      saida.data[i + 3] = 255;
+    }
+    this.registrarFolha(nome, ctx, saida);
+  }
+
+  // Folha do GPT reduzida 8x: 4x4 quadros de 32 pixels.
+  private reduzirFolha(nome: string) {
+    const L = 4 * T;
+    const c = Object.assign(document.createElement('canvas'), { width: L, height: L });
+    const ctx = c.getContext('2d', { willReadFrequently: true })!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.textures.get(nome).getSourceImage() as HTMLImageElement, 0, 0, L, L);
+    return { ctx, d: ctx.getImageData(0, 0, L, L).data, L };
+  }
+
+  private registrarFolha(nome: string, ctx: CanvasRenderingContext2D, pixels: ImageData) {
+    ctx.putImageData(pixels, 0, 0);
+    const tex = this.textures.addCanvas(nome, ctx.canvas)!;
     for (let q = 0; q < 16; q++) tex.add(q, 0, (q % 4) * T, Math.floor(q / 4) * T, T, T);
   }
 
-  private nome(id: string, texto: string, x: number, y: number, alfa: number) {
+  private nome(id: string, texto: string, x: number, y: number, alfa: number, cor: number) {
     let t = this.nomes.get(id);
     if (!t) {
       t = this.add.text(0, 0, '', { fontFamily: 'monospace', fontSize: '8px', color: '#ffffff' }).setOrigin(0.5, 1).setDepth(5);
       this.nomes.set(id, t);
     }
-    t.setText(texto).setPosition(x * T, (y - 0.45) * T).setAlpha(alfa).setVisible(true); // acima da cabeça do boneco
+    t.setText(texto).setPosition(x * T, (y - 0.45) * T).setAlpha(alfa).setTint(cor).setVisible(true); // acima da cabeça do boneco
   }
 
   private esconderNomesFora(comNome: Set<string>) {
@@ -486,21 +555,21 @@ export class CenaJogo extends Phaser.Scene {
 
   private esconderBonecosFora(comBoneco: Set<string>) {
     for (const [id, b] of this.bonecos)
-      if (!comBoneco.has(id)) for (const s of [b.corpo, b.camisa, b.venda]) s.setVisible(false);
+      if (!comBoneco.has(id)) for (const s of b) s.setVisible(false);
   }
 
   private desenharEco(e: EcoVivo) {
     const g = this.g;
     const idade = this.agora - e.criado;
-    // Brilho de um ponto que a frente da onda alcançou após percorrer dist: acende e some em brilhoDuracao.
-    const brilho = (dist: number) => {
+    // Brilho de um ponto que a frente da onda alcançou após percorrer dist: acende e some em duracao.
+    const brilho = (dist: number, duracao: number) => {
       const t = idade - dist / CONFIG.velSom;
-      return t < 0 ? 0 : Math.max(0, 1 - t / CONFIG.brilhoDuracao);
+      return t < 0 ? 0 : Math.max(0, 1 - t / duracao);
     };
 
     const h = CONFIG.trechoParede;
     for (const t of e.eco.toques) {
-      const a = brilho(t.dist);
+      const a = brilho(t.dist, e.brilhoCenario);
       if (a <= 0) continue;
       const p = this.pecas.peca(t.cx, t.cy);
       if (this.contornosMovel[p]) { // móvel: acende o contorno da peça inteira, não só o trecho
@@ -513,13 +582,13 @@ export class CenaJogo extends Phaser.Scene {
     }
 
     for (const t of e.evento.tocados) {
-      const a = brilho(t.dist);
+      const a = brilho(t.dist, CONFIG.brilhoDuracao);
       if (a > 0) this.contorno(t.x, t.y, t.dir * 4 + 1, t.cor, a); // parado, virado para onde andava
     }
 
-    // Quem fez o barulho pisca no lugar do passo. Na palma não precisa: o pegador já aparece sempre na tela.
+    // Quem fez o barulho pisca no lugar dele. Pegador que bateu palma não precisa: já aparece sempre na tela.
     const { ox, oy, dir, cor, palma } = e.evento;
-    const origem = 1 - idade / 0.4;
-    if (!palma && origem > 0) this.contorno(ox, oy, dir * 4 + 1, cor, origem);
+    const origem = 1 - idade / (palma ? CONFIG.brilhoDuracao : 0.4);
+    if (!e.doPegador && origem > 0) this.contorno(ox, oy, dir * 4 + 1, cor, origem);
   }
 }

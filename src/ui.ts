@@ -4,6 +4,7 @@ import { TEXTOS } from './textos.ts';
 import { criarSala, entrarSala, type Conexao } from './rede/sala.ts';
 import { TAMANHO_NOME, TAMANHO_CHAT, type InfoLobby, type MsgServidor } from './rede/mensagens.ts';
 import type { CenaJogo } from './cenas/CenaJogo.ts';
+import type { Visual } from './logica/partida.ts';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...filhos: (Node | string)[]) {
   const e: HTMLElementTagNameMap[K] = document.createElement(tag);
@@ -22,19 +23,43 @@ function bolinha(cor: number) {
   return b;
 }
 
+// O visual escolhido fica guardado no navegador e vale para as próximas salas e para o treino.
+const lerVisual = (): Visual => ({ cabelo: Number(localStorage.getItem('visual-cabelo')), venda: Number(localStorage.getItem('visual-venda')) });
+
+function amostras(cores: number[], nomes: string[], escolhida: number, escolher: (i: number) => void, usadas?: Set<number>) {
+  return el('div', { className: 'paleta' }, ...cores.map((cor, i) => {
+    const b = el('button', { className: 'amostra', title: nomes[i], disabled: usadas?.has(cor) ?? false, onclick: () => escolher(i) });
+    b.style.background = corCss(cor);
+    b.setAttribute('aria-label', nomes[i]);
+    b.setAttribute('aria-pressed', String(i === escolhida));
+    return b;
+  }));
+}
+
 export function iniciarUI(cena: CenaJogo) {
   const raiz = document.getElementById('ui')!;
   let con: Conexao | null = null;
   let lobby: InfoLobby | null = null;
   let tela: 'menu' | 'lobby' | 'placar' | 'reconectando' | null = null;
 
-  const mostrar = (qual: typeof tela, ...filhos: (Node | string)[]) => {
+  const mostrar = (qual: typeof tela, montar: () => (Node | string)[]) => {
+    // A tela é montada de novo a cada mudança. Na mesma tela, a rolagem e o foco voltam para onde estavam.
+    // Anota antes de chamar montar(): ele tira o chat da tela antiga, que encolhe e perde a posição.
+    const campos = () => [...raiz.querySelectorAll<HTMLElement>('button, input')];
     const foco = document.activeElement;
+    const noChat = foco === campoChat; // o mesmo elemento em todas as telas: mantém o foco até na troca de tela
+    const posicaoFoco = tela === qual ? campos().findIndex((c) => c === foco) : -1;
+    const rolagem = tela === qual ? raiz.firstElementChild?.scrollTop ?? 0 : 0;
+    const rolagemChat = mensagens.scrollTop;
     tela = qual;
     const largo = qual === 'lobby' || qual === 'placar'; // com o chat ao lado
-    raiz.replaceChildren(el('div', { className: largo ? 'painel largo' : 'painel' }, ...filhos));
-    if (foco instanceof HTMLElement && raiz.contains(foco)) foco.focus(); // o campo do chat sobrevive à troca de tela
+    raiz.className = qual === 'menu' ? 'titulo' : ''; // arte de título só no menu inicial
+    raiz.replaceChildren(el('div', { className: largo ? 'painel largo' : 'painel' }, ...montar()));
     raiz.hidden = false;
+    raiz.firstElementChild!.scrollTop = rolagem;
+    mensagens.scrollTop = rolagemChat;
+    if (noChat && raiz.contains(campoChat)) campoChat.focus({ preventScroll: true });
+    else campos()[posicaoFoco]?.focus({ preventScroll: true });
     cena.teclado(false);
   };
 
@@ -90,6 +115,7 @@ export function iniciarUI(cena: CenaJogo) {
       }
       cena.receber(msg);
     };
+    c.enviar({ t: 'visual', visual: lerVisual() });
     c.aoCair = (motivo) => (lobby ? reconectar(lobby.codigo) : sair(mensagemErro(motivo)));
   }
 
@@ -97,12 +123,11 @@ export function iniciarUI(cena: CenaJogo) {
   function reconectar(codigo: string) {
     con = null;
     cena.desconectar();
-    mostrar(
-      'reconectando',
+    mostrar('reconectando', () => [
       el('h2', { textContent: TEXTOS.conexaoPerdida }),
       el('p', { className: 'status', textContent: TEXTOS.reconectando }),
       el('button', { textContent: TEXTOS.sair, className: 'secundario', onclick: () => sair() }),
-    );
+    ]);
     const limite = Date.now() + CONFIG.tempoReconexao * 1000;
     const tentar = async () => {
       try {
@@ -157,16 +182,15 @@ export function iniciarUI(cena: CenaJogo) {
       conectar(TEXTOS.conectando, () => entrarSala(codigo.value, lerNome()));
     };
     codigo.onkeydown = (e) => { if (e.key === 'Enter') entrar(); };
-    mostrar(
-      'menu',
-      el('h1', { textContent: TEXTOS.titulo }),
+    mostrar('menu', () => [
+      el('h1', {}, el('img', { src: 'assets/imagens/logo.png', alt: TEXTOS.titulo, width: 1536, height: 1024 })),
       el('p', { className: 'sub', textContent: TEXTOS.subtitulo }),
       nome,
       botao(TEXTOS.criarSala, () => conectar(TEXTOS.criando, () => criarSala(lerNome(), false))),
       botao(TEXTOS.treinar, () => conectar(TEXTOS.conectando, () => criarSala(lerNome(), true))),
       el('div', { className: 'linha' }, codigo, botao(TEXTOS.entrar, entrar)),
       status,
-    );
+    ]);
   }
 
   function telaLobby() {
@@ -188,15 +212,24 @@ export function iniciarUI(cena: CenaJogo) {
           el('strong', { textContent: String(l.rodadas) }),
           botaoRodadas('+', TEXTOS.maisRodadas, l.rodadas + 1))
       : el('p', { className: 'rodadas', textContent: `${TEXTOS.rodadas}: ${l.rodadas}` });
-    const minhaCor = l.jogadores.find((j) => j.id === l.voce)?.cor;
-    const usadas = new Set(l.jogadores.filter((j) => j.id !== l.voce).map((j) => j.cor));
-    const paleta = el('div', { className: 'paleta' }, ...CONFIG.cores.map((cor, i) => {
-      const b = el('button', { className: 'amostra', title: TEXTOS.nomesCores[i], disabled: usadas.has(cor), onclick: () => con?.enviar({ t: 'cor', cor }) });
-      b.style.background = corCss(cor);
-      b.setAttribute('aria-label', TEXTOS.nomesCores[i]);
-      b.setAttribute('aria-pressed', String(cor === minhaCor));
-      return b;
-    }));
+    const eu = l.jogadores.find((j) => j.id === l.voce)!;
+    const usadas = new Set(l.jogadores.filter((j) => j !== eu).map((j) => j.cor));
+    const mudar = (parte: keyof Visual, i: number) => {
+      localStorage.setItem(`visual-${parte}`, String(i));
+      con?.enviar({ t: 'visual', visual: { ...eu.visual, [parte]: i } });
+    };
+    const previa = (pegador: boolean) => {
+      const c = cena.retrato(eu.cor, eu.visual, pegador);
+      c.setAttribute('role', 'img');
+      c.setAttribute('aria-label', pegador ? TEXTOS.previaPegador : TEXTOS.previaFugitivo);
+      return c;
+    };
+    const opcao = (nome: string, paleta: Node) => el('div', { className: 'opcao' }, el('span', { textContent: nome }), paleta);
+    const visual = el('div', { className: 'visual' },
+      el('div', { className: 'previas' }, previa(false), previa(true)),
+      opcao(TEXTOS.camisa, amostras(CONFIG.cores, TEXTOS.nomesCores, CONFIG.cores.indexOf(eu.cor), (i) => con?.enviar({ t: 'cor', cor: CONFIG.cores[i] }), usadas)),
+      opcao(TEXTOS.cabelo, amostras(CONFIG.visual.cabelo, TEXTOS.nomesCabelo, eu.visual.cabelo, (i) => mudar('cabelo', i))),
+      opcao(TEXTOS.venda, amostras(CONFIG.visual.venda, TEXTOS.nomesVenda, eu.visual.venda, (i) => mudar('venda', i))));
     const copiar = el('button', { textContent: TEXTOS.copiar, className: 'secundario' });
     copiar.onclick = () => navigator.clipboard.writeText(l.codigo).then(() => (copiar.textContent = TEXTOS.copiado));
     const poucos = l.jogadores.length < CONFIG.minJogadores;
@@ -210,21 +243,18 @@ export function iniciarUI(cena: CenaJogo) {
           el('p', { className: 'status', textContent: poucos ? TEXTOS.minimo(CONFIG.minJogadores) : TEXTOS.avisoAba }),
         ]
       : [el('p', { className: 'status', textContent: TEXTOS.esperandoDono })];
-    mostrar(
-      'lobby',
+    mostrar('lobby', () => [
       el('div', { className: 'coluna' },
         el('h2', { textContent: TEXTOS.sala }),
         el('p', { className: 'codigo-grande', textContent: l.codigo }),
         copiar,
         el('h3', { textContent: TEXTOS.jogadores(l.jogadores.length, CONFIG.maxJogadores) }),
         lista,
-        el('h3', { textContent: TEXTOS.suaCor }),
-        paleta,
         rodadas,
         ...acoes,
         el('button', { textContent: TEXTOS.sair, className: 'secundario', onclick: () => sair() })),
-      chat,
-    );
+      el('div', { className: 'coluna' }, el('h3', { textContent: TEXTOS.seuVisual }), visual, chat),
+    ]);
   }
 
   function telaPlacar(fim: Extract<MsgServidor, { t: 'fim' }>) {
@@ -232,8 +262,7 @@ export function iniciarUI(cena: CenaJogo) {
     const lista = el('ul', { className: 'placar' }, ...fim.placar.map((l, i) =>
       el('li', { className: l.id === lobby?.voce ? 'eu' : '' },
         bolinha(l.cor), `${i + 1}. ${l.nome}`, el('span', { className: 'pontos', textContent: TEXTOS.pontos(l.pontos) }))));
-    mostrar(
-      'placar',
+    mostrar('placar', () => [
       el('div', { className: 'coluna' },
         el('h2', { textContent: fim.final ? TEXTOS.fimPartida : TEXTOS.rodadaDe(fim.rodada, fim.total) }),
         el('p', { className: 'destaque', textContent: TEXTOS.venceram[fim.vencedor] }),
@@ -241,7 +270,7 @@ export function iniciarUI(cena: CenaJogo) {
         lista,
         el('p', { className: 'status', textContent: fim.final ? TEXTOS.voltandoLobby : TEXTOS.proximaRodada })),
       chat,
-    );
+    ]);
   }
 
   cena.game.events.on('sair-sala', () => con && sair());

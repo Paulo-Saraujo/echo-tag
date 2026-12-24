@@ -1,5 +1,5 @@
 // Mensagens trocadas entre os jogadores e o dono da sala.
-import type { Visao, Evento, Fase } from '../logica/partida.ts';
+import type { Visao, Evento, Fase, Visual } from '../logica/partida.ts';
 
 export type MsgCliente =
   | { t: 'entrar'; nome: string; chave: string } // chave: segredo da aba, para reconectar no mesmo jogador
@@ -11,6 +11,7 @@ export type MsgCliente =
   | { t: 'bot' }
   | { t: 'rodadas'; n: number }
   | { t: 'cor'; cor: number }
+  | { t: 'visual'; visual: Visual }
   | { t: 'chat'; texto: string };
 
 export interface InfoLobby {
@@ -21,7 +22,7 @@ export interface InfoLobby {
   fase: Fase;
   treino: boolean;
   rodadas: number;
-  jogadores: { id: string; nome: string; cor: number; bot: boolean }[];
+  jogadores: { id: string; nome: string; cor: number; bot: boolean; visual: Visual }[];
 }
 
 export type MsgServidor = Visao | Evento | InfoLobby | { t: 'recusado'; motivo: string };
@@ -47,6 +48,10 @@ export function validarMsgCliente(d: unknown): MsgCliente | null {
       return num(m.n) ? { t: 'rodadas', n: m.n as number } : null;
     case 'cor':
       return num(m.cor) ? { t: 'cor', cor: m.cor as number } : null;
+    case 'visual': {
+      const v = (m.visual ?? {}) as Record<string, unknown>;
+      return num(v.cabelo) && num(v.venda) ? { t: 'visual', visual: { cabelo: v.cabelo as number, venda: v.venda as number } } : null;
+    }
     case 'chat':
       return typeof m.texto === 'string' ? { t: 'chat', texto: m.texto.trim().slice(0, TAMANHO_CHAT) } : null;
     case 'palma': case 'trocarPapel': case 'iniciar': case 'bot': case 'sair':

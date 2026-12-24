@@ -7,6 +7,7 @@ import { jogadorVisivel } from './visao.ts';
 
 export type Papel = 'fugitivo' | 'pegador' | 'espectador';
 export type Fase = 'lobby' | 'jogando' | 'fim';
+export type Visual = Record<keyof typeof CONFIG.visual, number>; // posição escolhida em cada lista de CONFIG.visual
 
 export interface Jogador {
   id: string; nome: string; cor: number; bot: boolean;
@@ -17,6 +18,8 @@ export interface Jogador {
   voltaAte: number; // caiu e tem até este instante para voltar; 0 = conectado
   botDir: { x: number; y: number; devagar: boolean; troca: number };
   dir: number; // para onde está virado (ver direcao): o contorno no eco do pegador sai virado certo
+  visual: Visual;
+  canto: { x: number; y: number; desde: number }; // lugar de onde não se afastou, para a palma obrigatória
 }
 
 export type Evento =
@@ -24,7 +27,8 @@ export type Evento =
   | { t: 'pego'; id: string; por: string }
   | { t: 'fim'; vencedor: 'pegadores' | 'fugitivos'; rodada: number; total: number; final: boolean; placar: Placar }
   | { t: 'chat'; nome: string; cor: number; texto: string }
-  | { t: 'som'; tipo: 'passo' | 'palma'; x: number; y: number }; // barulho do pegador, para os fugitivos ouvirem
+  // Barulho do pegador, para os fugitivos ouvirem. Com de: palma obrigatória, que só o próprio fugitivo recebe.
+  | { t: 'som'; tipo: 'passo' | 'palma'; x: number; y: number; de?: string };
 
 export type Placar = { id: string; nome: string; cor: number; pontos: number }[];
 
@@ -35,7 +39,7 @@ export interface Visao {
   total: number;
   restante: number | null; // segundos de rodada; null no treino
   fugitivos: number;
-  eu: { papel: Papel; x: number; y: number; congelado: number; palma: number; corrigir: boolean; teleporte: number };
+  eu: { papel: Papel; x: number; y: number; congelado: number; palma: number; parado: number; corrigir: boolean; teleporte: number }; // parado: segundos até a palma obrigatória; 0 = sem aviso
   outros: { id: string; nome: string; cor: number; papel: Papel; x: number; y: number }[];
 }
 
@@ -67,7 +71,8 @@ export class Partida {
       id, nome, bot, cor: CONFIG.cores.find((c) => !usadas.has(c))!,
       papel: this.fase === 'lobby' ? 'fugitivo' : 'espectador', x: p.x, y: p.y, pontos: 0,
       congeladoAte: 0, proximaPalma: 0, andado: 0, inicioPasso: this.tempo, credito: 0, ultimoMov: this.tempo,
-      teleporte: 0, corrigir: true, voltaAte: 0, botDir: { x: 0, y: 0, devagar: false, troca: 0 }, dir: 0,
+      teleporte: 0, corrigir: true, voltaAte: 0, botDir: { x: 0, y: 0, devagar: false, troca: 0 }, dir: 0, visual: { cabelo: 0, venda: 0 },
+      canto: { x: p.x, y: p.y, desde: this.tempo },
     };
     this.jogadores.set(id, j);
     return j;
@@ -100,6 +105,14 @@ export class Partida {
     if (!j || this.fase !== 'lobby' || !CONFIG.cores.includes(cor)) return false;
     for (const o of this.jogadores.values()) if (o !== j && o.cor === cor) return false;
     j.cor = cor;
+    return true;
+  }
+
+  // Só aparência, então vale a qualquer hora: quem entra no meio da partida também chega com o visual dele.
+  mudarVisual(id: string, { cabelo, venda }: Visual): boolean {
+    const j = this.jogadores.get(id);
+    if (!j || !(cabelo in CONFIG.visual.cabelo) || !(venda in CONFIG.visual.venda)) return false;
+    j.visual = { cabelo, venda };
     return true;
   }
 
@@ -204,6 +217,7 @@ export class Partida {
     if (this.fase !== 'jogando') return;
     for (const j of this.jogadores.values()) if (j.bot) this.moverBot(j, dt);
     this.checarCapturas();
+    this.cobrarParados(dt);
     const fugitivos = this.contar('fugitivo');
     if (!this.treino && fugitivos === 0) this.terminar('pegadores');
     else if (this.tempo >= this.fimRodada) this.terminar('fugitivos');
@@ -230,6 +244,7 @@ export class Partida {
         papel: eu.papel, x: eu.x, y: eu.y,
         congelado: Math.max(0, eu.congeladoAte - this.tempo),
         palma: Math.max(0, eu.proximaPalma - this.tempo),
+        parado: this.avisoParado(eu),
         corrigir: eu.corrigir, teleporte: eu.teleporte,
       },
       outros,
@@ -243,6 +258,7 @@ export class Partida {
   recebe(id: string, e: Evento) {
     const j = this.jogadores.get(id);
     if (e.t === 'eco') return j?.papel === 'pegador';
+    if (e.t === 'som' && e.de) return e.de === id;
     if (e.t === 'som') return j?.papel === 'fugitivo' && Math.hypot(e.x - j.x, e.y - j.y) <= CONFIG.alcanceAudicao;
     return true;
   }
@@ -260,6 +276,7 @@ export class Partida {
     j.inicioPasso = this.tempo;
     j.credito = 0;
     j.ultimoMov = this.tempo;
+    j.canto = { x: p.x, y: p.y, desde: this.tempo };
     j.teleporte++;
     j.corrigir = true;
   }
@@ -335,6 +352,34 @@ export class Partida {
         }
       }
     }
+  }
+
+  // Fugitivo que não sai do lugar bate palma sozinho no fim do prazo, e de novo a cada prazo enquanto ficar ali.
+  // Conta a distância até o canto, e não se está andando: um passinho para o lado não zera o tempo.
+  private cobrarParados(dt: number) {
+    const { raio, limite, aviso, alcance, raios } = CONFIG.parado;
+    for (const j of this.jogadores.values()) {
+      if (j.papel !== 'fugitivo' || j.voltaAte || Math.hypot(j.x - j.canto.x, j.y - j.canto.y) > raio) {
+        j.canto = { x: j.x, y: j.y, desde: this.tempo };
+      } else if (this.pegadorPerto(j)) {
+        // Parado no tempo. Quando o pegador se afastar, sobra pelo menos a contagem inteira do aviso para fugir dali.
+        j.canto.desde = Math.max(j.canto.desde + dt, this.tempo - limite + aviso);
+      } else if (this.tempo - j.canto.desde >= limite) {
+        j.canto.desde = this.tempo;
+        this.emitirEco(j, alcance, raios, true);
+        this.eventos.push({ t: 'som', tipo: 'palma', x: j.x, y: j.y, de: j.id });
+      }
+    }
+  }
+
+  private avisoParado(j: Jogador) {
+    const faltam = j.canto.desde + CONFIG.parado.limite - this.tempo;
+    const contando = this.fase === 'jogando' && j.papel === 'fugitivo' && faltam <= CONFIG.parado.aviso && !this.pegadorPerto(j);
+    return contando ? Math.max(0, faltam) : 0;
+  }
+
+  private pegadorPerto(j: Jogador) {
+    return [...this.jogadores.values()].some((p) => p.papel === 'pegador' && Math.hypot(p.x - j.x, p.y - j.y) <= CONFIG.parado.pausa);
   }
 
   // Se todos os pegadores saírem no meio da rodada, sorteia um novo entre os fugitivos.

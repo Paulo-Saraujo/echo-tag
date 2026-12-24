@@ -4,6 +4,7 @@ import { Partida, type Evento } from './partida.ts';
 import { criarMapa } from './mapa.ts';
 import { PLANTA } from './planta.ts';
 import { CONFIG } from '../config.ts';
+import { validarMsgCliente } from '../rede/mensagens.ts';
 
 const mapa = criarMapa(PLANTA);
 
@@ -260,4 +261,88 @@ test('eco leva para onde o fugitivo tocado está virado, para o contorno sair ce
   const dirDe = (id: string) => eco.tocados.find((t) => t.id === id)?.dir;
   assert.equal(dirDe(fugs[1].id), 1); // esquerda
   assert.equal(dirDe(fugs[0].id), 0); // nunca andou: de frente
+});
+
+test('fugitivo parado: aviso com contagem, palma obrigatória no fim, e só se livra saindo do lugar', () => {
+  const { limite, aviso, raio, alcance } = CONFIG.parado;
+  const { p, peg, fugs } = partidaCom3();
+  const [f, outro] = fugs;
+  Object.assign(peg, { x: f.x > 30 ? 5.5 : 54.5, y: f.y }); // longe: perto, a contagem para
+  const palmas = () => p.tirarEventos().filter((e) => e.t === 'eco' && e.palma).map((e) => (e as { origem: string }).origem);
+  const passar = (s: number) => { Object.assign(outro.canto, { desde: p.tempo + s }); p.atualizar(s); }; // o outro não conta
+
+  passar(limite - aviso - 0.5);
+  assert.equal(p.visaoDe(f.id)!.eu.parado, 0); // ainda sem aviso
+  f.x += 1; // passinho para o lado não zera o tempo
+  passar(1.5);
+  assert.ok(Math.abs(p.visaoDe(f.id)!.eu.parado - (aviso - 1)) < 1e-6);
+  assert.equal(p.visaoDe(peg.id)!.eu.parado, 0); // pegador nunca é cobrado
+  assert.deepEqual(palmas(), []);
+
+  passar(aviso);
+  const eventos = p.tirarEventos();
+  const eco = eventos.find((e) => e.t === 'eco')!;
+  assert.ok(eco.t === 'eco' && eco.palma && eco.origem === f.id && eco.alcance === alcance);
+  assert.equal(p.recebe(peg.id, eco), true);
+  // Quem bateu ouve a própria palma; o outro fugitivo não, para não achar que foi o pegador.
+  const som = eventos.find((e) => e.t === 'som')!;
+  Object.assign(outro, { x: f.x + 1, y: f.y });
+  assert.deepEqual([f, outro, peg].map((j) => p.recebe(j.id, som)), [true, false, false]);
+
+  passar(limite + 0.1);
+  assert.deepEqual(palmas(), [f.id]); // continua ali: bate de novo
+  passar(limite - 1);
+  f.x = f.canto.x + (raio + 0.1) * (f.x > 30 ? -1 : 1); // saiu do lugar na contagem
+  passar(1.5);
+  assert.equal(p.visaoDe(f.id)!.eu.parado, 0);
+  assert.deepEqual(palmas(), []);
+
+  p.desconectar(f.id); // quem caiu não consegue se mexer: não é cobrado
+  passar(limite + 0.1);
+  assert.deepEqual(palmas(), []);
+});
+
+test('palma obrigatória: a contagem para com pegador perto e recomeça com o aviso inteiro quando ele se afasta', () => {
+  const { limite, aviso, pausa } = CONFIG.parado;
+  const { p, peg, fugs } = partidaCom3();
+  const [f, outro] = fugs;
+  p.sair(outro.id); // só um fugitivo em jogo
+  const lado = f.x > 30 ? -1 : 1;
+  const pegadorA = (d: number) => Object.assign(peg, { x: f.x + d * lado, y: f.y });
+  const palmas = () => p.tirarEventos().filter((e) => e.t === 'eco' && e.palma).length;
+  const passar = (s: number) => { for (let t = 0; t < s - 1e-9; t += 0.05) p.atualizar(0.05); };
+
+  pegadorA(pausa + 10);
+  passar(5);
+  pegadorA(pausa - 1); // de tocaia perto dele
+  passar(limite * 2);
+  assert.equal(palmas(), 0);
+  pegadorA(pausa + 10);
+  passar(limite - 5 - 1); // os 5 s de antes continuam valendo
+  assert.ok(Math.abs(p.visaoDe(f.id)!.eu.parado - 1) < 0.1);
+
+  pegadorA(pausa - 1); // voltou quando faltava 1 s
+  passar(3);
+  assert.equal(p.visaoDe(f.id)!.eu.parado, 0); // o aviso some
+  pegadorA(pausa + 1); // e se afasta só um pouco
+  passar(1);
+  assert.ok(Math.abs(p.visaoDe(f.id)!.eu.parado - (aviso - 1)) < 0.1); // contagem inteira de novo
+  assert.equal(palmas(), 0);
+  passar(aviso);
+  assert.equal(palmas(), 1);
+});
+
+test('visual: aceita só opções que existem, a qualquer hora, e a rede recusa lixo', () => {
+  const { p, fugs } = partidaCom3();
+  const [f] = fugs;
+  assert.deepEqual(f.visual, { cabelo: 0, venda: 0 });
+  assert.equal(p.mudarVisual(f.id, { cabelo: 2, venda: 1 }), true); // no meio da rodada
+  for (const ruim of [-1, 1.5, 999]) {
+    assert.equal(p.mudarVisual(f.id, { cabelo: ruim, venda: 0 }), false);
+    assert.equal(p.mudarVisual(f.id, { cabelo: 0, venda: ruim }), false);
+  }
+  assert.deepEqual(f.visual, { cabelo: 2, venda: 1 });
+  assert.equal(p.mudarVisual('ninguem', { cabelo: 0, venda: 0 }), false);
+  for (const visual of [undefined, null, 'x', { cabelo: 1 }, { cabelo: '1', venda: 0 }]) assert.equal(validarMsgCliente({ t: 'visual', visual }), null);
+  assert.deepEqual(validarMsgCliente({ t: 'visual', visual: { cabelo: 1, venda: 2, extra: 3 } }), { t: 'visual', visual: { cabelo: 1, venda: 2 } });
 });
